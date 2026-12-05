@@ -257,6 +257,7 @@ void PrakashOneAudioProcessor::stopTransport()
     currentBeatPosition.store (0.0);
     samplePositionInBeat = 0.0;
 }
+
 void PrakashOneAudioProcessor::masterPlayAll()
 {
     masterListenActive.store (true);
@@ -714,7 +715,8 @@ void PrakashOneAudioProcessor::renderSynthAndMidi (juce::AudioBuffer<float>& buf
         }
         return;
     }
-if (!masterListenActive.load())
+
+    if (!masterListenActive.load())
     {
         for (int t = 0; t < numTracks; ++t)
         {
@@ -731,6 +733,7 @@ if (!masterListenActive.load())
         currentBeatPosition.store (nextBeat);
         return;
     }
+
     const double startBeat = currentBeatPosition.load();
     const double endBeat = startBeat + beatsPerSample * static_cast<double> (numSamples);
 
@@ -887,4 +890,9 @@ void PrakashOneAudioProcessor::setStateInformation (const void* data, int sizeIn
             }
         }
     }
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new PrakashOneAudioProcessor();
 }
