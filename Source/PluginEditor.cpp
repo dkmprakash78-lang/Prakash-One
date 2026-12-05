@@ -442,7 +442,7 @@ void PrakashOneAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff090d16));
 
-    const auto bounds = getLocalBounds();
+    auto bounds = getLocalBounds();
     const int topH = 74;
     const int aiBarH = 44;
     const int percH = 225;
