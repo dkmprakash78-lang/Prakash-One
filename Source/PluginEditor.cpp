@@ -9,6 +9,14 @@ namespace
         const float clamped = juce::jlimit (0.0f, 1.0f, t);
         return a.interpolatedWith (b, clamped);
     }
+
+    juce::Font makeFont (float height, bool bold = false)
+    {
+        auto opts = juce::FontOptions (height);
+        if (bold)
+            opts = opts.withStyle ("Bold");
+        return juce::Font (opts);
+    }
 }
 
 PrakashOneAudioProcessorEditor::PrakashOneAudioProcessorEditor (PrakashOneAudioProcessor& p)
@@ -48,6 +56,7 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
     stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff991b1b));
     stopButton.onClick = [this] { audioProcessor.stopTransport(); repaint(); };
     addAndMakeVisible (stopButton);
+
     masterMonitorController.attachButtonsToParent (
         *this,
         { 260, 12, 210, 28 },
@@ -57,6 +66,7 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
             audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
             repaint();
         });
+
     styleComboBox.addItemList (PrakashOneAudioProcessor::getStyleModeNames(), 1);
     styleComboBox.setSelectedId (static_cast<int> (audioProcessor.getCurrentStyleMode()) + 1, juce::dontSendNotification);
     styleComboBox.onChange = [this]
@@ -322,14 +332,12 @@ void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
 
     if (vis.status == AiMidiEngine::RequestStatus::Running)
     {
-        // Sky blue animated pulse during AI processing
         const float wave = 0.5f + 0.5f * std::sin (vis.animationPhase * 4.5f);
         targetFill = lerpColour (skyBlueBase, skyBlueGlow, wave * 0.65f);
         targetBorder = skyBlueGlow;
     }
     else if (vis.outcome == AiMidiEngine::GenerationOutcome::GeneratedByAi)
     {
-        // Green animation upon successful AI generation
         const float flash = std::max (0.0f, 1.0f - vis.animationPhase * 0.45f);
         const float pulse = 0.25f * (0.5f + 0.5f * std::sin (vis.animationPhase * 3.0f));
         targetFill = lerpColour (greenBase, greenGlow, juce::jlimit (0.0f, 1.0f, flash + pulse));
@@ -337,7 +345,6 @@ void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
     }
     else if (vis.outcome == AiMidiEngine::GenerationOutcome::NotGeneratedByAi)
     {
-        // Red animation when AI did not generate
         const float flash = std::max (0.0f, 1.0f - vis.animationPhase * 0.45f);
         const float pulse = 0.25f * (0.5f + 0.5f * std::sin (vis.animationPhase * 5.0f));
         targetFill = lerpColour (redBase, redGlow, juce::jlimit (0.0f, 1.0f, flash + pulse));
@@ -464,7 +471,7 @@ void PrakashOneAudioProcessorEditor::drawTopHeader (juce::Graphics& g, juce::Rec
                 static_cast<float> (area.getRight()), static_cast<float> (area.getBottom() - 1), 1.0f);
 
     g.setColour (juce::Colours::white);
-    g.setFont (juce::Font (20.0f, juce::Font::bold));
+    g.setFont (makeFont (20.0f, true));
     g.drawText ("Prakash One", area.getX() + 14, area.getY() + 8, 175, 28, juce::Justification::centredLeft);
 
     const juce::String bpmStr = "BPM: " + juce::String (audioProcessor.getEffectiveBpm(), 1);
@@ -474,7 +481,7 @@ void PrakashOneAudioProcessorEditor::drawTopHeader (juce::Graphics& g, juce::Rec
                                              ? "PAUSED"
                                              : "STOPPED");
     g.setColour (juce::Colour (0xff38bdf8));
-    g.setFont (juce::Font (12.0f, juce::Font::bold));
+    g.setFont (makeFont (12.0f, true));
     g.drawText (stateStr + "  |  " + bpmStr, area.getX() + 14, area.getY() + 40, 210, 22, juce::Justification::centredLeft);
 }
 
@@ -483,7 +490,6 @@ void PrakashOneAudioProcessorEditor::drawAiSearchBarArea (juce::Graphics& g, juc
     g.setColour (juce::Colour (0xff0f172a));
     g.fillRect (area);
 
-    // Animated glow border around the AI search bar region
     auto glowRect = area.reduced (6, 4).toFloat();
     g.setColour (currentAiBorderColour.withAlpha (0.35f));
     g.drawRoundedRectangle (glowRect.expanded (1.5f), 7.0f, 2.0f);
@@ -524,7 +530,6 @@ void PrakashOneAudioProcessorEditor::drawPianoRollArea (juce::Graphics& g, juce:
     const float w = static_cast<float> (pianoRollBounds.getWidth());
     const float h = static_cast<float> (pianoRollBounds.getHeight());
 
-    // Beat grid lines
     for (int b = 0; b <= totalBeats; ++b)
     {
         const float x = pianoRollBounds.getX() + (static_cast<float> (b) / static_cast<float> (totalBeats)) * w;
@@ -533,7 +538,6 @@ void PrakashOneAudioProcessorEditor::drawPianoRollArea (juce::Graphics& g, juce:
                             static_cast<float> (pianoRollBounds.getBottom()));
     }
 
-    // Active notes
     const auto notes = audioProcessor.getActiveNotesSnapshot();
     const float noteRowH = std::max (3.0f, h / static_cast<float> (noteSpan));
     for (const auto& ev : notes)
@@ -550,7 +554,6 @@ void PrakashOneAudioProcessorEditor::drawPianoRollArea (juce::Graphics& g, juce:
         g.fillRoundedRectangle (nx, ny, nw, noteRowH, 2.0f);
     }
 
-    // Playhead line
     const double beatPos = audioProcessor.getCurrentBeatPosition();
     const float playX = pianoRollBounds.getX() + static_cast<float> (beatPos / static_cast<double> (totalBeats)) * w;
     g.setColour (juce::Colour (0xfffacc15));
@@ -571,11 +574,10 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
 
     const auto summary = audioProcessor.getPercussionEngine().getLastArrangementSummary();
     g.setColour (summary.usedOnlineAi ? juce::Colour (0xff38bdf8) : juce::Colour (0xffa3e635));
-    g.setFont (juce::Font (12.0f, juce::Font::bold));
+    g.setFont (makeFont (12.0f, true));
     g.drawText ("FPC 40-Pad Rack  |  " + summary.aiPlanNotes,
                 leftBox.getX(), leftBox.getY() - 2, leftBox.getWidth(), 18, juce::Justification::centredLeft);
 
-    // Draw 40 pads (10 cols x 4 rows)
     const int cols = 10;
     const int rows = 4;
     const int cellW = padGridBounds.getWidth() / cols;
@@ -606,9 +608,9 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
         g.drawRoundedRectangle (padRect.toFloat(), 4.0f, selected ? 2.0f : 1.0f);
 
         g.setColour (juce::Colours::white);
-        g.setFont (juce::Font (10.0f, juce::Font::bold));
+        g.setFont (makeFont (10.0f, true));
         g.drawText (juce::String (p + 1), padRect.reduced (2), juce::Justification::topLeft);
-        g.setFont (juce::Font (9.0f));
+        g.setFont (makeFont (9.0f, false));
         g.drawText (slot.label, padRect.reduced (2, 12), juce::Justification::centred);
     }
 }
@@ -627,21 +629,20 @@ void PrakashOneAudioProcessorEditor::resized()
     const int trackPanelW = juce::jlimit (260, 440, static_cast<int> (bounds.getWidth() * 0.32f));
     auto trackArea = bounds.removeFromLeft (trackPanelW);
 
-    // Top bar layout
     int x = topArea.getX() + 225;
     playButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 64;
     pauseButton.setBounds (x, topArea.getY() + 14, 62, 30); x += 68;
     stopButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 68;
     masterMonitorController.attachButtonsToParent (
-    *this,
-    { x, topArea.getY() + 15, 210, 28 },
-    [this] { audioProcessor.masterPlayAll(); repaint(); },
-    [this]
-    {
-        audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
-        repaint();
-    });
-x += 218;
+        *this,
+        { x, topArea.getY() + 15, 210, 28 },
+        [this] { audioProcessor.masterPlayAll(); repaint(); },
+        [this]
+        {
+            audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
+            repaint();
+        });
+    x += 218;
     styleComboBox.setBounds (x, topArea.getY() + 14, 185, 30); x += 195;
 
     const int knobW = 64;
@@ -655,11 +656,9 @@ x += 218;
     swingLabel.setBounds (x, topArea.getY() + 2, knobW, 14);
     swingSlider.setBounds (x, topArea.getY() + 16, knobW, knobH);
 
-    // Zoom slider on right of top bar
     zoomLabel.setBounds (topArea.getRight() - 210, topArea.getY() + 20, 56, 22);
     zoomSlider.setBounds (topArea.getRight() - 152, topArea.getY() + 18, 140, 26);
 
-    // AI search bar layout
     auto aiInner = aiArea.reduced (10, 7);
     aiProviderBox.setBounds (aiInner.removeFromLeft (165));
     aiInner.removeFromLeft (6);
@@ -673,7 +672,6 @@ x += 218;
     aiInner.removeFromRight (6);
     aiPromptEditor.setBounds (aiInner);
 
-    // 9 Tracks layout
     const int rowH = std::max (28, trackArea.getHeight() / PrakashOneAudioProcessor::numTracks);
     for (int t = 0; t < PrakashOneAudioProcessor::numTracks; ++t)
     {
@@ -691,7 +689,6 @@ x += 218;
         row.instrumentBox.setBounds (r);
     }
 
-    // Percussion left controls layout
     const int leftControlsW = std::min (470, percArea.reduced (6, 4).getWidth() / 2);
     auto leftBox = percArea.reduced (6, 4).removeFromLeft (leftControlsW).reduced (8);
     auto topPercRow = leftBox.removeFromTop (30).withTrimmedTop (14);
