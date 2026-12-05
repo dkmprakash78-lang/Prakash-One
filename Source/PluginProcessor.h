@@ -101,6 +101,9 @@ public:
     TransportState getTransportState() const noexcept { return transportState.load(); }
     double getCurrentBeatPosition() const noexcept { return currentBeatPosition.load(); }
     void setCurrentBeatPosition (double newBeat);
+void masterPlayAll();
+    void setMasterListenActive (bool active) noexcept;
+    bool isMasterListenActive() const noexcept;
 
     // Style, Speed, Rhythm, Swing
     StyleMode getCurrentStyleMode() const;
@@ -157,6 +160,7 @@ private:
 
     std::atomic<TransportState> transportState { TransportState::Stopped };
     std::atomic<double> currentBeatPosition { 0.0 };
+    std::atomic<bool> masterListenActive { true };
     double samplePositionInBeat = 0.0;
 
     mutable std::mutex dataMutex;
