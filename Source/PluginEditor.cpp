@@ -568,9 +568,10 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
     g.setColour (juce::Colour (0xff273549));
     g.drawRoundedRectangle (percussionRackBounds.toFloat(), 6.0f, 1.0f);
 
-    const int leftControlsW = juce::jmin (470, percussionRackBounds.getWidth() / 2);
-    auto leftBox = percussionRackBounds.removeFromLeft (leftControlsW).reduced (8);
-    padGridBounds = percussionRackBounds.reduced (8);
+    auto rackLayout = percussionRackBounds;
+    const int leftControlsW = juce::jmin (470, rackLayout.getWidth() / 2);
+    auto leftBox = rackLayout.removeFromLeft (leftControlsW).reduced (8);
+    padGridBounds = rackLayout.reduced (8);
 
     const auto summary = audioProcessor.getPercussionEngine().getLastArrangementSummary();
     g.setColour (summary.usedOnlineAi ? juce::Colour (0xff38bdf8) : juce::Colour (0xffa3e635));
@@ -698,13 +699,4 @@ void PrakashOneAudioProcessorEditor::resized()
 
     auto knobRow = leftBox.withTrimmedTop (8);
     const int pKnobW = std::max (56, knobRow.getWidth() / 5);
-    juce::Slider* pSliders[5] = { &padPitchSlider, &padTuneSlider, &padRhythmSlider, &padSwingSlider, &padGainSlider };
-    juce::Label* pLabels[5]   = { &padPitchLabel, &padTuneLabel, &padRhythmLabel, &padSwingLabel, &padGainLabel };
-
-    for (int k = 0; k < 5; ++k)
-    {
-        const int kx = knobRow.getX() + k * pKnobW;
-        pLabels[k]->setBounds (kx, knobRow.getY(), pKnobW, 14);
-        pSliders[k]->setBounds (kx, knobRow.getY() + 14, pKnobW, knobRow.getHeight() - 14);
-    }
-}
+    juce::Slider* pSliders[5] = { &padPitchSlider, &padTune
