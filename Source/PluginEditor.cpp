@@ -690,8 +690,9 @@ void PrakashOneAudioProcessorEditor::resized()
         row.instrumentBox.setBounds (r);
     }
 
-    const int leftControlsW = juce::jmin (470, percArea.reduced (6, 4).getWidth() / 2);
-    auto leftBox = percArea.reduced (6, 4).removeFromLeft (leftControlsW).reduced (8);
+    auto percAreaCopy = percArea.reduced (6, 4);
+    const int leftControlsW = juce::jmin (470, percAreaCopy.getWidth() / 2);
+    auto leftBox = percAreaCopy.removeFromLeft (leftControlsW).reduced (8);
     auto topPercRow = leftBox.removeFromTop (30).withTrimmedTop (14);
     loadSampleButton.setBounds (topPercRow.removeFromLeft (115));
     topPercRow.removeFromLeft (12);
@@ -699,4 +700,13 @@ void PrakashOneAudioProcessorEditor::resized()
 
     auto knobRow = leftBox.withTrimmedTop (8);
     const int pKnobW = std::max (56, knobRow.getWidth() / 5);
-    juce::Slider* pSliders[5] = { &padPitchSlider, &padTune
+    juce::Slider* pSliders[5] = { &padPitchSlider, &padTuneSlider, &padRhythmSlider, &padSwingSlider, &padGainSlider };
+    juce::Label* pLabels[5]   = { &padPitchLabel, &padTuneLabel, &padRhythmLabel, &padSwingLabel, &padGainLabel };
+
+    for (int k = 0; k < 5; ++k)
+    {
+        const int kx = knobRow.getX() + k * pKnobW;
+        pLabels[k]->setBounds (kx, knobRow.getY(), pKnobW, 14);
+        pSliders[k]->setBounds (kx, knobRow.getY() + 14, pKnobW, knobRow.getHeight() - 14);
+    }
+}
