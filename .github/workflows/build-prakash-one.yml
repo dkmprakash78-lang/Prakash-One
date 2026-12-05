@@ -24,12 +24,18 @@ jobs:
       - name: Configure Prakash One with CMake
         shell: pwsh
         run: |
-          cmake -B build
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" && cmake -B build"
 
       - name: Build Prakash One (Release)
         shell: pwsh
         run: |
-          cmake --build build --config Release --parallel
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" && cmake --build build --config Release --parallel"
 
       - name: Locate built VST3 artifact
         id: locate_vst3
