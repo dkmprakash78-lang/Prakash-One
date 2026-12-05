@@ -257,6 +257,21 @@ void PrakashOneAudioProcessor::stopTransport()
     currentBeatPosition.store (0.0);
     samplePositionInBeat = 0.0;
 }
+void PrakashOneAudioProcessor::masterPlayAll()
+{
+    masterListenActive.store (true);
+    playTransport();
+}
+
+void PrakashOneAudioProcessor::setMasterListenActive (bool active) noexcept
+{
+    masterListenActive.store (active);
+}
+
+bool PrakashOneAudioProcessor::isMasterListenActive() const noexcept
+{
+    return masterListenActive.load();
+}
 
 void PrakashOneAudioProcessor::setCurrentBeatPosition (double newBeat)
 {
@@ -699,7 +714,23 @@ void PrakashOneAudioProcessor::renderSynthAndMidi (juce::AudioBuffer<float>& buf
         }
         return;
     }
-
+if (!masterListenActive.load())
+    {
+        for (int t = 0; t < numTracks; ++t)
+        {
+            if (currentlyPlayingNote[t] >= 0)
+            {
+                midiMessages.addEvent (juce::MidiMessage::noteOff (currentlyPlayingChannel[t],
+                                                                  currentlyPlayingNote[t]),
+                                      0);
+                currentlyPlayingNote[t] = -1;
+            }
+        }
+        const double nextBeat = std::fmod (currentBeatPosition.load() + beatsPerSample * static_cast<double> (numSamples),
+                                           static_cast<double> (patternLengthBeats));
+        currentBeatPosition.store (nextBeat);
+        return;
+    }
     const double startBeat = currentBeatPosition.load();
     const double endBeat = startBeat + beatsPerSample * static_cast<double> (numSamples);
 
