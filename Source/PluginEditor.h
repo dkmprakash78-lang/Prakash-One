@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PercussionEngine.h"
 #include "AiMidiEngine.h"
+#include "MasterMonitor.h"
 #include <array>
 
 class PrakashOneAudioProcessorEditor : public juce::AudioProcessorEditor,
@@ -58,6 +59,7 @@ private:
     // Transport controls (Play / Pause / Stop)
     juce::TextButton playButton { "Play" };
     juce::TextButton pauseButton { "Pause" };
+    MasterMonitorController masterMonitorController;
     juce::TextButton stopButton { "Stop" };
 
     // Style mode, Speed, Rhythm, Swing
