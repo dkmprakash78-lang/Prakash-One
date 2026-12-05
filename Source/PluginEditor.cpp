@@ -48,7 +48,15 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
     stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff991b1b));
     stopButton.onClick = [this] { audioProcessor.stopTransport(); repaint(); };
     addAndMakeVisible (stopButton);
-
+    masterMonitorController.attachButtonsToParent (
+        *this,
+        { 260, 12, 210, 28 },
+        [this] { audioProcessor.masterPlayAll(); repaint(); },
+        [this]
+        {
+            audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
+            repaint();
+        });
     styleComboBox.addItemList (PrakashOneAudioProcessor::getStyleModeNames(), 1);
     styleComboBox.setSelectedId (static_cast<int> (audioProcessor.getCurrentStyleMode()) + 1, juce::dontSendNotification);
     styleComboBox.onChange = [this]
@@ -624,7 +632,16 @@ void PrakashOneAudioProcessorEditor::resized()
     playButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 64;
     pauseButton.setBounds (x, topArea.getY() + 14, 62, 30); x += 68;
     stopButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 68;
-
+    masterMonitorController.attachButtonsToParent (
+    *this,
+    { x, topArea.getY() + 15, 210, 28 },
+    [this] { audioProcessor.masterPlayAll(); repaint(); },
+    [this]
+    {
+        audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
+        repaint();
+    });
+x += 218;
     styleComboBox.setBounds (x, topArea.getY() + 14, 185, 30); x += 195;
 
     const int knobW = 64;
