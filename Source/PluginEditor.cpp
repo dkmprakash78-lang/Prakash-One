@@ -568,7 +568,7 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
     g.setColour (juce::Colour (0xff273549));
     g.drawRoundedRectangle (percussionRackBounds.toFloat(), 6.0f, 1.0f);
 
-    const int leftControlsW = std::min (470, percussionRackBounds.getWidth() / 2);
+    const int leftControlsW = juce::jmin (470, percussionRackBounds.getWidth() / 2);
     auto leftBox = percussionRackBounds.removeFromLeft (leftControlsW).reduced (8);
     padGridBounds = percussionRackBounds.reduced (8);
 
@@ -689,7 +689,7 @@ void PrakashOneAudioProcessorEditor::resized()
         row.instrumentBox.setBounds (r);
     }
 
-    const int leftControlsW = std::min (470, percArea.reduced (6, 4).getWidth() / 2);
+    const int leftControlsW = juce::jmin (470, percArea.reduced (6, 4).getWidth() / 2);
     auto leftBox = percArea.reduced (6, 4).removeFromLeft (leftControlsW).reduced (8);
     auto topPercRow = leftBox.removeFromTop (30).withTrimmedTop (14);
     loadSampleButton.setBounds (topPercRow.removeFromLeft (115));
