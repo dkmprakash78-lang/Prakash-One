@@ -13,6 +13,7 @@ namespace
     constexpr const char* paramSwingId        = "swingAmount";
     constexpr const char* paramMasterGainId   = "masterGain";
     constexpr const char* paramOnlineAiId     = "onlineAiEnabled";
+    constexpr const char* paramChannelRackId  = "channelRackMode";
 
     juce::String trackAiParamId (int trackIndex)
     {
@@ -41,6 +42,7 @@ PrakashOneAudioProcessor::PrakashOneAudioProcessor()
     apvts.addParameterListener (paramSwingId, this);
     apvts.addParameterListener (paramMasterGainId, this);
     apvts.addParameterListener (paramOnlineAiId, this);
+    apvts.addParameterListener (paramChannelRackId, this);
 
     for (int t = 0; t < numTracks; ++t)
     {
@@ -59,6 +61,7 @@ PrakashOneAudioProcessor::~PrakashOneAudioProcessor()
     apvts.removeParameterListener (paramSwingId, this);
     apvts.removeParameterListener (paramMasterGainId, this);
     apvts.removeParameterListener (paramOnlineAiId, this);
+    apvts.removeParameterListener (paramChannelRackId, this);
 
     for (int t = 0; t < numTracks; ++t)
     {
@@ -105,6 +108,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout PrakashOneAudioProcessor::cr
         paramOnlineAiId,
         "Online AI",
         true));
+
+    params.push_back (std::make_unique<juce::AudioParameterBool> (
+        paramChannelRackId,
+        "Channel Rack Synth Mode",
+        false));
 
     for (int t = 0; t < numTracks; ++t)
     {
@@ -164,6 +172,9 @@ void PrakashOneAudioProcessor::initializeDefaultTracks()
         tracks[t].octaveShift = 0;
         tracks[t].velocityScale = 1.0f;
         tracks[t].humanize = 0.12f;
+
+        for (int s = 0; s < numChannelRackSteps; ++s)
+            channelRackSteps[static_cast<size_t> (t)][static_cast<size_t> (s)] = (s % 4 == 0 && t < 4) ? 0.80f : 0.0f;
     }
 }
 
@@ -220,6 +231,10 @@ void PrakashOneAudioProcessor::parameterChanged (const juce::String& parameterID
     {
         applyAiArrangementToPercussionIfEnabled();
     }
+    else if (parameterID == paramChannelRackId)
+    {
+        channelRackModeEnabled.store (newValue >= 0.5f);
+    }
     else
     {
         for (int t = 0; t < numTracks; ++t)
@@ -272,6 +287,28 @@ void PrakashOneAudioProcessor::setMasterListenActive (bool active) noexcept
 bool PrakashOneAudioProcessor::isMasterListenActive() const noexcept
 {
     return masterListenActive.load();
+}
+
+void PrakashOneAudioProcessor::setChannelRackModeEnabled (bool enabled)
+{
+    channelRackModeEnabled.store (enabled);
+    if (auto* param = dynamic_cast<juce::AudioParameterBool*> (apvts.getParameter (paramChannelRackId)))
+        *param = enabled;
+}
+
+void PrakashOneAudioProcessor::setChannelRackStep (int trackIndex, int stepIndex, float velocity)
+{
+    std::lock_guard<std::mutex> lock (dataMutex);
+    if (trackIndex >= 0 && trackIndex < numTracks && stepIndex >= 0 && stepIndex < numChannelRackSteps)
+        channelRackSteps[static_cast<size_t> (trackIndex)][static_cast<size_t> (stepIndex)] = juce::jlimit (0.0f, 1.0f, velocity);
+}
+
+float PrakashOneAudioProcessor::getChannelRackStep (int trackIndex, int stepIndex) const
+{
+    std::lock_guard<std::mutex> lock (dataMutex);
+    if (trackIndex >= 0 && trackIndex < numTracks && stepIndex >= 0 && stepIndex < numChannelRackSteps)
+        return channelRackSteps[static_cast<size_t> (trackIndex)][static_cast<size_t> (stepIndex)];
+    return 0.0f;
 }
 
 void PrakashOneAudioProcessor::setCurrentBeatPosition (double newBeat)
@@ -680,10 +717,12 @@ void PrakashOneAudioProcessor::renderSynthAndMidi (juce::AudioBuffer<float>& buf
 
     std::vector<MidiNoteEvent> notesSnapshot;
     std::array<TrackConfig, numTracks> trackSnapshot;
+    std::array<std::array<float, numChannelRackSteps>, numTracks> rackStepsSnapshot {};
     {
         std::lock_guard<std::mutex> lock (dataMutex);
         notesSnapshot = activeNotes;
         trackSnapshot = tracks;
+        rackStepsSnapshot = channelRackSteps;
     }
 
     bool anySolo = false;
@@ -736,6 +775,49 @@ void PrakashOneAudioProcessor::renderSynthAndMidi (juce::AudioBuffer<float>& buf
 
     const double startBeat = currentBeatPosition.load();
     const double endBeat = startBeat + beatsPerSample * static_cast<double> (numSamples);
+    const bool rackModeActive = channelRackModeEnabled.load();
+
+    if (rackModeActive)
+    {
+        const double beatsPerRackStep = static_cast<double> (patternLengthBeats) / static_cast<double> (numChannelRackSteps);
+        const double wrappedStart = std::fmod (startBeat, static_cast<double> (patternLengthBeats));
+        const double wrappedEnd = std::fmod (endBeat, static_cast<double> (patternLengthBeats));
+
+        for (int step = 0; step < numChannelRackSteps; ++step)
+        {
+            const double stepBeat = static_cast<double> (step) * beatsPerRackStep;
+            const bool inRange = (wrappedStart <= wrappedEnd)
+                                     ? (stepBeat >= wrappedStart && stepBeat < wrappedEnd)
+                                     : (stepBeat >= wrappedStart || stepBeat < wrappedEnd);
+            if (!inRange)
+                continue;
+
+            const int sampleOffset = juce::jlimit (0, numSamples - 1,
+                                                 static_cast<int> (std::max (0.0, (stepBeat - wrappedStart) / beatsPerSample)));
+
+            for (int t = 0; t < numTracks; ++t)
+            {
+                const bool trackAudible = !trackSnapshot[t].muted && (!anySolo || trackSnapshot[t].solo);
+                const float stepVel = rackStepsSnapshot[static_cast<size_t> (t)][static_cast<size_t> (step)];
+                if (!trackAudible || stepVel <= 0.001f)
+                    continue;
+
+                if (currentlyPlayingNote[t] >= 0)
+                {
+                    midiMessages.addEvent (juce::MidiMessage::noteOff (currentlyPlayingChannel[t],
+                                                                      currentlyPlayingNote[t]),
+                                          sampleOffset);
+                }
+
+                const int ch = juce::jlimit (1, 16, trackSnapshot[t].midiChannel);
+                const int rackNote = juce::jlimit (24, 108, 60 + (t % 7) * 2 + trackSnapshot[t].octaveShift * 12);
+                midiMessages.addEvent (juce::MidiMessage::noteOn (ch, rackNote, juce::jlimit (0.01f, 1.0f, stepVel * trackSnapshot[t].gain)),
+                                      sampleOffset);
+                currentlyPlayingNote[t] = rackNote;
+                currentlyPlayingChannel[t] = ch;
+            }
+        }
+    }
 
     for (int t = 0; t < numTracks; ++t)
     {
@@ -752,48 +834,51 @@ void PrakashOneAudioProcessor::renderSynthAndMidi (juce::AudioBuffer<float>& buf
             continue;
         }
 
-        // Check if a note starts inside this block for this track
-        for (const auto& ev : notesSnapshot)
+        if (!rackModeActive)
         {
-            if (ev.trackIndex != t)
-                continue;
-
-            const double noteStart = std::fmod (ev.startBeat, static_cast<double> (patternLengthBeats));
-            bool hitsBlock = false;
-            int sampleOffset = 0;
-
-            if (endBeat <= static_cast<double> (patternLengthBeats))
+            // Check if a note starts inside this block for this track
+            for (const auto& ev : notesSnapshot)
             {
-                if (noteStart >= startBeat && noteStart < endBeat)
+                if (ev.trackIndex != t)
+                    continue;
+
+                const double noteStart = std::fmod (ev.startBeat, static_cast<double> (patternLengthBeats));
+                bool hitsBlock = false;
+                int sampleOffset = 0;
+
+                if (endBeat <= static_cast<double> (patternLengthBeats))
                 {
-                    hitsBlock = true;
-                    sampleOffset = juce::jlimit (0, numSamples - 1,
-                                                 static_cast<int> ((noteStart - startBeat) / beatsPerSample));
+                    if (noteStart >= startBeat && noteStart < endBeat)
+                    {
+                        hitsBlock = true;
+                        sampleOffset = juce::jlimit (0, numSamples - 1,
+                                                     static_cast<int> ((noteStart - startBeat) / beatsPerSample));
+                    }
                 }
-            }
-            else
-            {
-                if (noteStart >= startBeat || noteStart < std::fmod (endBeat, static_cast<double> (patternLengthBeats)))
+                else
                 {
-                    hitsBlock = true;
-                    sampleOffset = 0;
-                }
-            }
-
-            if (hitsBlock)
-            {
-                if (currentlyPlayingNote[t] >= 0)
-                {
-                    midiMessages.addEvent (juce::MidiMessage::noteOff (currentlyPlayingChannel[t],
-                                                                      currentlyPlayingNote[t]),
-                                          sampleOffset);
+                    if (noteStart >= startBeat || noteStart < std::fmod (endBeat, static_cast<double> (patternLengthBeats)))
+                    {
+                        hitsBlock = true;
+                        sampleOffset = 0;
+                    }
                 }
 
-                const int ch = juce::jlimit (1, 16, trackSnapshot[t].midiChannel);
-                const float vel = juce::jlimit (0.01f, 1.0f, ev.velocity * trackSnapshot[t].gain);
-                midiMessages.addEvent (juce::MidiMessage::noteOn (ch, ev.noteNumber, vel), sampleOffset);
-                currentlyPlayingNote[t] = ev.noteNumber;
-                currentlyPlayingChannel[t] = ch;
+                if (hitsBlock)
+                {
+                    if (currentlyPlayingNote[t] >= 0)
+                    {
+                        midiMessages.addEvent (juce::MidiMessage::noteOff (currentlyPlayingChannel[t],
+                                                                          currentlyPlayingNote[t]),
+                                              sampleOffset);
+                    }
+
+                    const int ch = juce::jlimit (1, 16, trackSnapshot[t].midiChannel);
+                    const float vel = juce::jlimit (0.01f, 1.0f, ev.velocity * trackSnapshot[t].gain);
+                    midiMessages.addEvent (juce::MidiMessage::noteOn (ch, ev.noteNumber, vel), sampleOffset);
+                    currentlyPlayingNote[t] = ev.noteNumber;
+                    currentlyPlayingChannel[t] = ch;
+                }
             }
         }
 
