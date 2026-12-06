@@ -7,6 +7,8 @@
 
 class PercussionEngine;
 class AiMidiEngine;
+class LyricsMelodyStudio;
+class FormantGuideSynth;
 
 class PrakashOneAudioProcessor : public juce::AudioProcessor,
                                  public juce::AudioProcessorValueTreeState::Listener
@@ -139,6 +141,8 @@ public:
     bool hasStagedAiNotes() const;
     void pushStagedAiNotesToActiveTracks();
     void discardStagedAiNotes();
+    void replaceNotesForTrack (int trackIndex, const std::vector<MidiNoteEvent>& newTrackNotes);
+    void applyImportedMidiNotes (const std::vector<MidiNoteEvent>& importedNotes);
 
     // Read-only snapshots for UI / Piano Roll / AI Engine
     std::vector<MidiNoteEvent> getActiveNotesSnapshot() const;
@@ -151,6 +155,12 @@ public:
 
     AiMidiEngine& getAiMidiEngine() noexcept { return *aiMidiEngine; }
     const AiMidiEngine& getAiMidiEngine() const noexcept { return *aiMidiEngine; }
+
+    LyricsMelodyStudio& getLyricsMelodyStudio() noexcept { return *lyricsMelodyStudio; }
+    const LyricsMelodyStudio& getLyricsMelodyStudio() const noexcept { return *lyricsMelodyStudio; }
+
+    FormantGuideSynth& getFormantGuideSynth() noexcept { return *formantGuideSynth; }
+    const FormantGuideSynth& getFormantGuideSynth() const noexcept { return *formantGuideSynth; }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -184,6 +194,8 @@ private:
 
     std::unique_ptr<PercussionEngine> percussionEngine;
     std::unique_ptr<AiMidiEngine> aiMidiEngine;
+    std::unique_ptr<LyricsMelodyStudio> lyricsMelodyStudio;
+    std::unique_ptr<FormantGuideSynth> formantGuideSynth;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PrakashOneAudioProcessor)
 };
