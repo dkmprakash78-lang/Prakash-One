@@ -16,10 +16,11 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
-      - name: Setup CMake
+      - name: Setup CMake & Ninja
         uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: '3.28.x'
+          ninja-version: '1.11.x'
 
       - name: Cache CMake FetchContent (_deps)
         uses: actions/cache@v4
@@ -30,16 +31,26 @@ jobs:
             ${{ runner.os }}-juce-deps-
 
       - name: Configure Prakash One with CMake
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+        shell: pwsh
+        run: |
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"
 
       - name: Build Prakash One (Release)
-        run: cmake --build build --config Release --target PrakashOne_VST3 --parallel
+        shell: pwsh
+        run: |
+          $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          cmd /c "`"$vcvars`" && cmake --build build --config Release --target PrakashOne_VST3 --parallel"
 
       - name: Locate built VST3 artifact
         id: locate_vst3
         shell: pwsh
         run: |
-          $vst3Dir = Get-ChildItem -Path "build/PrakashOne_artefacts/Release/VST3" -Directory -Filter "*.vst3" | Select-Object -First 1
+          $vst3Dir = Get-ChildItem -Path "build/PrakashOne_artefacts/VST3" -Directory -Filter "*.vst3" -Recurse | Select-Object -First 1
           if (-not $vst3Dir) {
             throw "Prakash One .vst3 bundle was not found after build."
           }
