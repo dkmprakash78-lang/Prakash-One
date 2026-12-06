@@ -651,7 +651,7 @@ void PrakashOneAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff0b1120));
 
-    const auto bounds = getLocalBounds();
+    auto bounds = getLocalBounds();
     const int topBarH = 44;
     const int aiBarH = 38;
     const int percH = juce::jlimit (150, 230, bounds.getHeight() / 4);
@@ -870,7 +870,7 @@ void PrakashOneAudioProcessorEditor::drawLyricsStudioOverlay (juce::Graphics& g,
 
 void PrakashOneAudioProcessorEditor::resized()
 {
-    const auto bounds = getLocalBounds();
+    auto bounds = getLocalBounds();
     const int topBarH = 44;
     const int aiBarH = 38;
     const int percH = juce::jlimit (150, 230, bounds.getHeight() / 4);
@@ -888,8 +888,6 @@ void PrakashOneAudioProcessorEditor::resized()
     playButton.setBounds (topInner.removeFromLeft (52));
     topInner.removeFromLeft (4);
     pauseButton.setBounds (topInner.removeFromLeft (56));
-    topInner.removeFromLeft (4);
-    masterMonitorController.layoutControls (topInner);
     topInner.removeFromLeft (4);
     stopButton.setBounds (topInner.removeFromLeft (50));
     topInner.removeFromLeft (6);
