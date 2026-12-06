@@ -1,39 +1,31 @@
+#include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "PercussionEngine.h"
+#include "AiMidiEngine.h"
+#include "LyricsMelodyStudio.h"
+#include "FormantGuideSynth.h"
+#include "MidiStudioIO.h"
 #include <cmath>
 #include <algorithm>
 
-namespace
-{
-    juce::Colour lerpColour (const juce::Colour& a, const juce::Colour& b, float t)
-    {
-        const float clamped = juce::jlimit (0.0f, 1.0f, t);
-        return a.interpolatedWith (b, clamped);
-    }
-
-    juce::Font makeFont (float height, bool bold = false)
-    {
-        auto opts = juce::FontOptions (height);
-        if (bold)
-            opts = opts.withStyle ("Bold");
-        return juce::Font (opts);
-    }
-}
-
 PrakashOneAudioProcessorEditor::PrakashOneAudioProcessorEditor (PrakashOneAudioProcessor& p)
     : AudioProcessorEditor (&p),
-      audioProcessor (p)
+      audioProcessor (p),
+      masterMonitorController (p)
 {
+    setSize (1180, 740);
+    setResizable (true, true);
+    setResizeLimits (760, 460, 2200, 1480);
+
     setupTopControls();
     setupAiBarControls();
     setupTrackPanelControls();
     setupPercussionControls();
+    setupLyricsStudioControls();
 
     syncTrackUiFromProcessor();
     syncSelectedPadUiFromEngine();
-
-    setResizable (true, true);
-    setResizeLimits (760, 520, 2400, 1600);
-    setSize (1180, 760);
+    applyZoomFactor (100.0f);
 
     startTimerHz (30);
 }
@@ -45,181 +37,206 @@ PrakashOneAudioProcessorEditor::~PrakashOneAudioProcessorEditor()
 
 void PrakashOneAudioProcessorEditor::setupTopControls()
 {
-    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff15803d));
-    playButton.onClick = [this] { audioProcessor.playTransport(); repaint(); };
-    addAndMakeVisible (playButton);
-
-    pauseButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffb45309));
-    pauseButton.onClick = [this] { audioProcessor.pauseTransport(); repaint(); };
-    addAndMakeVisible (pauseButton);
-
-    stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff991b1b));
-    stopButton.onClick = [this] { audioProcessor.stopTransport(); repaint(); };
-    addAndMakeVisible (stopButton);
-
-    masterMonitorController.attachButtonsToParent (
-        *this,
-        { 260, 12, 210, 28 },
-        [this] { audioProcessor.masterPlayAll(); repaint(); },
-        [this]
-        {
-            audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
-            repaint();
-        });
-
-    styleComboBox.addItemList (PrakashOneAudioProcessor::getStyleModeNames(), 1);
-    styleComboBox.setSelectedId (static_cast<int> (audioProcessor.getCurrentStyleMode()) + 1, juce::dontSendNotification);
-    styleComboBox.onChange = [this]
-    {
-        const int idx = styleComboBox.getSelectedItemIndex();
-        if (idx >= 0)
-            audioProcessor.setStyleMode (static_cast<PrakashOneAudioProcessor::StyleMode> (idx));
-        repaint();
-    };
-    addAndMakeVisible (styleComboBox);
-
-    auto configureKnob = [this] (juce::Slider& slider, juce::Label& label, const juce::String& text)
-    {
-        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 16);
-        addAndMakeVisible (slider);
-
-        label.setText (text, juce::dontSendNotification);
-        label.setJustificationType (juce::Justification::centred);
-        label.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
-        addAndMakeVisible (label);
-    };
-
-    configureKnob (speedSlider, speedLabel, "Speed");
-    configureKnob (rhythmSlider, rhythmLabel, "Rhythm");
-    configureKnob (swingSlider, swingLabel, "Swing");
-
-    speedAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "speedMult", speedSlider);
-    rhythmAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "rhythmDensity", rhythmSlider);
-    swingAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "swingAmount", swingSlider);
-
-    // Zoom 20% to 200%
+    // Zoom slider (20% to 200%)
     zoomSlider.setRange (20.0, 200.0, 1.0);
     zoomSlider.setValue (100.0, juce::dontSendNotification);
     zoomSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    zoomSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 18);
-    zoomSlider.onValueChange = [this]
+    zoomSlider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 46, 20);
+    zoomSlider.onValueChange = [this]()
     {
         applyZoomFactor (static_cast<float> (zoomSlider.getValue()));
     };
     addAndMakeVisible (zoomSlider);
 
-    zoomLabel.setText ("Zoom %", juce::dontSendNotification);
-    zoomLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    zoomLabel.setText ("Zoom", juce::dontSendNotification);
+    zoomLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    zoomLabel.setFont (juce::Font (12.0f, juce::Font::bold));
     addAndMakeVisible (zoomLabel);
+
+    // Transport buttons
+    playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff15803d));
+    playButton.onClick = [this]()
+    {
+        audioProcessor.playTransport();
+    };
+    addAndMakeVisible (playButton);
+
+    pauseButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffb45309));
+    pauseButton.onClick = [this]()
+    {
+        audioProcessor.pauseTransport();
+    };
+    addAndMakeVisible (pauseButton);
+
+    masterMonitorController.attachToParent (*this);
+
+    stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff991b1b));
+    stopButton.onClick = [this]()
+    {
+        audioProcessor.stopTransport();
+    };
+    addAndMakeVisible (stopButton);
+
+    lyricsTabButton.setClickingTogglesState (true);
+    lyricsTabButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff312e81));
+    lyricsTabButton.onClick = [this]()
+    {
+        showLyricsStudio = lyricsTabButton.getToggleState();
+        repaint();
+    };
+    addAndMakeVisible (lyricsTabButton);
+
+    // Style mode selector (5 Sambalpuri + Hip-Hop, Bollywood, Classical, Qawwali, Salsa)
+    styleComboBox.addItemList (PrakashOneAudioProcessor::getStyleModeNames(), 1);
+    styleComboBox.setSelectedId (static_cast<int> (audioProcessor.getCurrentStyleMode()) + 1, juce::dontSendNotification);
+    styleComboBox.onChange = [this]()
+    {
+        const int idx = styleComboBox.getSelectedItemIndex();
+        if (idx >= 0)
+        {
+            audioProcessor.setStyleMode (static_cast<PrakashOneAudioProcessor::StyleMode> (idx));
+            audioProcessor.generatePatternForEnabledTracks (true);
+            syncSelectedPadUiFromEngine();
+            repaint();
+        }
+    };
+    addAndMakeVisible (styleComboBox);
+
+    auto configureSmallSlider = [this] (juce::Slider& slider, juce::Label& label, const juce::String& text,
+                                       double minVal, double maxVal, double step, double initVal)
+    {
+        slider.setRange (minVal, maxVal, step);
+        slider.setValue (initVal, juce::dontSendNotification);
+        slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 42, 18);
+        addAndMakeVisible (slider);
+
+        label.setText (text, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, juce::Colour (0xffe2e8f0));
+        label.setFont (juce::Font (11.5f, juce::Font::bold));
+        addAndMakeVisible (label);
+    };
+
+    configureSmallSlider (speedSlider, speedLabel, "Speed", 0.50, 2.00, 0.01, 1.00);
+    configureSmallSlider (rhythmSlider, rhythmLabel, "Rhythm", 0.10, 1.00, 0.01, 0.65);
+    configureSmallSlider (swingSlider, swingLabel, "Swing", 0.00, 0.75, 0.01, 0.15);
+
+    speedAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "speedMult", speedSlider);
+    rhythmAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "rhythmDensity", rhythmSlider);
+    swingAttachment = std::make_unique<SliderAttachment> (audioProcessor.apvts, "swingAmount", swingSlider);
+
+    rhythmSlider.onValueChange = [this]()
+    {
+        audioProcessor.generatePatternForEnabledTracks (true);
+        repaint();
+    };
+    swingSlider.onValueChange = [this]()
+    {
+        audioProcessor.generatePatternForEnabledTracks (true);
+        repaint();
+    };
 }
 
 void PrakashOneAudioProcessorEditor::setupAiBarControls()
 {
     aiProviderBox.addItemList (AiMidiEngine::getProviderNames(), 1);
-    aiProviderBox.setSelectedId (static_cast<int> (audioProcessor.getAiMidiEngine().getProvider()) + 1, juce::dontSendNotification);
-    aiProviderBox.onChange = [this]
+    aiProviderBox.setSelectedId (static_cast<int> (audioProcessor.getAiMidiEngine().getProvider()) + 1,
+                                   juce::dontSendNotification);
+    aiProviderBox.onChange = [this]()
     {
         const int idx = aiProviderBox.getSelectedItemIndex();
         if (idx >= 0)
-            audioProcessor.getAiMidiEngine().setProvider (static_cast<AiMidiEngine::AiProvider> (idx));
+            audioProcessor.getAiMidiEngine().setProvider (static_cast<AiMidiEngine::Provider> (idx));
     };
     addAndMakeVisible (aiProviderBox);
 
     aiApiKeyEditor.setPasswordCharacter ('*');
-    aiApiKeyEditor.setTextToShowWhenEmpty ("Free API Key (Gemini/Groq/OpenRouter/Mistral)", juce::Colours::grey);
-    aiApiKeyEditor.onTextChange = [this]
-    {
-        audioProcessor.getAiMidiEngine().setApiKey (aiApiKeyEditor.getText());
-    };
+    aiApiKeyEditor.setTextToShowWhenEmpty ("API Key / Ollama URL...", juce::Colours::grey);
     addAndMakeVisible (aiApiKeyEditor);
 
     aiPromptEditor.setMultiLine (false);
     aiPromptEditor.setReturnKeyStartsNewLine (false);
-    aiPromptEditor.setText (audioProcessor.getAiMidiEngine().getPromptText(), juce::dontSendNotification);
-    aiPromptEditor.setTextToShowWhenEmpty ("AI Prompt Search: Sambalpuri Dalkhai, flute lead, dhol-tasa groove...", juce::Colours::white.withAlpha (0.65f));
-    aiPromptEditor.onTextChange = [this]
-    {
-        audioProcessor.getAiMidiEngine().setPromptText (aiPromptEditor.getText());
-    };
-    aiPromptEditor.onReturnKey = [this]
-    {
-        audioProcessor.getAiMidiEngine().setPromptText (aiPromptEditor.getText());
-        audioProcessor.getAiMidiEngine().runAiGeneration();
-    };
+    aiPromptEditor.setTextToShowWhenEmpty ("Describe Sambalpuri / Raga / Groove / Melody prompt for AI MIDI...", juce::Colours::lightgrey);
     addAndMakeVisible (aiPromptEditor);
 
-    runAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff0284c7));
-    runAiButton.onClick = [this]
+    runAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2563eb));
+    runAiButton.onClick = [this]()
     {
-        audioProcessor.getAiMidiEngine().setPromptText (aiPromptEditor.getText());
-        audioProcessor.getAiMidiEngine().setApiKey (aiApiKeyEditor.getText());
-        audioProcessor.getAiMidiEngine().runAiGeneration();
+        auto& engine = audioProcessor.getAiMidiEngine();
+        const int provIdx = std::max (0, aiProviderBox.getSelectedItemIndex());
+        engine.setProvider (static_cast<AiMidiEngine::Provider> (provIdx));
+        engine.setApiKeyOrEndpoint (aiApiKeyEditor.getText().trim());
+
+        const juce::String promptText = aiPromptEditor.getText().trim();
+        engine.requestAiMidiGeneration (promptText.isEmpty() ? "Sambalpuri Dalkhai groove with flute lead" : promptText);
     };
     addAndMakeVisible (runAiButton);
 
-    pushAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4f46e5));
-    pushAiButton.onClick = [this]
+    pushAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff0d9488));
+    pushAiButton.onClick = [this]()
     {
-        audioProcessor.getAiMidiEngine().pushStagedAiToTracks();
+        audioProcessor.pushStagedAiNotesToActiveTracks();
+        aiStatusLabel.setText ("AI Staged Notes Pushed (AI-OFF tracks protected)", juce::dontSendNotification);
         repaint();
     };
     addAndMakeVisible (pushAiButton);
 
     aiStatusLabel.setText ("AI Ready", juce::dontSendNotification);
-    aiStatusLabel.setJustificationType (juce::Justification::centredLeft);
     aiStatusLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    aiStatusLabel.setFont (juce::Font (12.0f, juce::Font::bold));
     addAndMakeVisible (aiStatusLabel);
 }
 
 void PrakashOneAudioProcessorEditor::setupTrackPanelControls()
 {
-    const auto presets = PrakashOneAudioProcessor::getInstrumentPresetNames();
+    const juce::StringArray presets = PrakashOneAudioProcessor::getInstrumentPresetNames();
 
     for (int t = 0; t < PrakashOneAudioProcessor::numTracks; ++t)
     {
         auto& row = trackRows[static_cast<size_t> (t)];
 
         row.instrumentBox.addItemList (presets, 1);
-        row.instrumentBox.setSelectedId (juce::jlimit (1, presets.size(), t + 1), juce::dontSendNotification);
-        row.instrumentBox.onChange = [this, t, &row]
+        row.instrumentBox.onChange = [this, t]()
         {
-            const juce::String selected = row.instrumentBox.getText();
-            if (selected.isNotEmpty())
-                audioProcessor.setTrackInstrumentPreset (t, selected);
+            const juce::String chosen = trackRows[static_cast<size_t> (t)].instrumentBox.getText();
+            if (chosen.isNotEmpty())
+                audioProcessor.setTrackInstrumentPreset (t, chosen);
         };
         addAndMakeVisible (row.instrumentBox);
 
         for (int ch = 1; ch <= 16; ++ch)
-            row.channelBox.addItem ("CH " + juce::String (ch), ch);
-        row.channelBox.setSelectedId (t + 1, juce::dontSendNotification);
-        row.channelBox.onChange = [this, t, &row]
+            row.channelBox.addItem ("Ch " + juce::String (ch), ch);
+
+        row.channelBox.onChange = [this, t]()
         {
-            const int selId = row.channelBox.getSelectedId();
-            if (selId >= 1 && selId <= 16)
-                audioProcessor.setTrackMidiChannel (t, selId);
+            const int selectedId = trackRows[static_cast<size_t> (t)].channelBox.getSelectedId();
+            if (selectedId >= 1 && selectedId <= 16)
+                audioProcessor.setTrackMidiChannel (t, selectedId);
         };
         addAndMakeVisible (row.channelBox);
 
-        row.aiToggle.setToggleState (true, juce::dontSendNotification);
-        row.aiToggle.setColour (juce::ToggleButton::textColourId, juce::Colours::cyan);
-        row.aiToggle.onClick = [this, t, &row]
+        row.aiToggle.setClickingTogglesState (true);
+        row.aiToggle.onClick = [this, t]()
         {
-            audioProcessor.setTrackAiEnabled (t, row.aiToggle.getToggleState());
+            const bool isOn = trackRows[static_cast<size_t> (t)].aiToggle.getToggleState();
+            audioProcessor.setTrackAiEnabled (t, isOn);
+            repaint();
         };
         addAndMakeVisible (row.aiToggle);
 
         row.muteBtn.setClickingTogglesState (true);
-        row.muteBtn.onClick = [this, t, &row]
+        row.muteBtn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffdc2626));
+        row.muteBtn.onClick = [this, t]()
         {
-            audioProcessor.setTrackMuted (t, row.muteBtn.getToggleState());
+            audioProcessor.setTrackMuted (t, trackRows[static_cast<size_t> (t)].muteBtn.getToggleState());
         };
         addAndMakeVisible (row.muteBtn);
 
         row.soloBtn.setClickingTogglesState (true);
-        row.soloBtn.onClick = [this, t, &row]
+        row.soloBtn.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd97706));
+        row.soloBtn.onClick = [this, t]()
         {
-            audioProcessor.setTrackSolo (t, row.soloBtn.getToggleState());
+            audioProcessor.setTrackSolo (t, trackRows[static_cast<size_t> (t)].soloBtn.getToggleState());
         };
         addAndMakeVisible (row.soloBtn);
     }
@@ -227,152 +244,271 @@ void PrakashOneAudioProcessorEditor::setupTrackPanelControls()
 
 void PrakashOneAudioProcessorEditor::setupPercussionControls()
 {
-    auto setupPadKnob = [this] (juce::Slider& s, juce::Label& l, const juce::String& name,
-                               double minV, double maxV, double stepV, double initV)
+    auto setupPadSlider = [this] (juce::Slider& slider, juce::Label& label, const juce::String& name,
+                                  double minVal, double maxVal, double step, double initVal)
     {
-        s.setRange (minV, maxV, stepV);
-        s.setValue (initV, juce::dontSendNotification);
-        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 48, 14);
-        addAndMakeVisible (s);
+        slider.setRange (minVal, maxVal, step);
+        slider.setValue (initVal, juce::dontSendNotification);
+        slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 18);
+        addAndMakeVisible (slider);
 
-        l.setText (name, juce::dontSendNotification);
-        l.setJustificationType (juce::Justification::centred);
-        l.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
-        addAndMakeVisible (l);
+        label.setText (name, juce::dontSendNotification);
+        label.setColour (juce::Label::textColourId, juce::Colour (0xfff8fafc));
+        label.setFont (juce::Font (11.5f, juce::Font::bold));
+        addAndMakeVisible (label);
     };
 
-    setupPadKnob (padPitchSlider, padPitchLabel, "Sur Pitch", -24.0, 24.0, 0.5, 0.0);
-    padPitchSlider.onValueChange = [this]
+    setupPadSlider (padPitchSlider, padPitchLabel, "Sur Pitch", -24.0, 24.0, 1.0, 0.0);
+    setupPadSlider (padTuneSlider, padTuneLabel, "Sur Tune", -100.0, 100.0, 1.0, 0.0);
+    setupPadSlider (padRhythmSlider, padRhythmLabel, "Taal Dens", 0.0, 1.0, 0.01, 0.70);
+    setupPadSlider (padSwingSlider, padSwingLabel, "Taal Swing", 0.0, 0.75, 0.01, 0.15);
+    setupPadSlider (padGainSlider, padGainLabel, "Pad Gain", 0.0, 1.25, 0.01, 0.85);
+
+    padPitchSlider.onValueChange = [this]()
     {
         audioProcessor.getPercussionEngine().setPadPitchSemitones (selectedPadIndex, static_cast<float> (padPitchSlider.getValue()));
     };
 
-    setupPadKnob (padTuneSlider, padTuneLabel, "Fine Tune", -100.0, 100.0, 1.0, 0.0);
-    padTuneSlider.onValueChange = [this]
+    padTuneSlider.onValueChange = [this]()
     {
         audioProcessor.getPercussionEngine().setPadFineTuneCents (selectedPadIndex, static_cast<float> (padTuneSlider.getValue()));
     };
 
-    setupPadKnob (padRhythmSlider, padRhythmLabel, "Taal Fill", 0.0, 1.0, 0.01, 0.5);
-    padRhythmSlider.onValueChange = [this]
+    padRhythmSlider.onValueChange = [this]()
     {
         audioProcessor.getPercussionEngine().setPadRhythmDensity (selectedPadIndex, static_cast<float> (padRhythmSlider.getValue()));
-        repaint();
     };
 
-    setupPadKnob (padSwingSlider, padSwingLabel, "Groove", 0.0, 0.75, 0.01, 0.15);
-    padSwingSlider.onValueChange = [this]
+    padSwingSlider.onValueChange = [this]()
     {
-        audioProcessor.getPercussionEngine().setPadSwingAmount (selectedPadIndex, static_cast<float> (padSwingSlider.getValue()));
+        audioProcessor.getPercussionEngine().setPadSwing (selectedPadIndex, static_cast<float> (padSwingSlider.getValue()));
     };
 
-    setupPadKnob (padGainSlider, padGainLabel, "Pad Vol", 0.0, 1.0, 0.01, 0.85);
-    padGainSlider.onValueChange = [this]
+    padGainSlider.onValueChange = [this]()
     {
         audioProcessor.getPercussionEngine().setPadGain (selectedPadIndex, static_cast<float> (padGainSlider.getValue()));
     };
 
-    loadSampleButton.onClick = [this]
+    loadSampleButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff4f46e5));
+    loadSampleButton.onClick = [this]()
     {
-        fileChooser = std::make_unique<juce::FileChooser> ("Select One-Shot Percussion Sample",
-                                                           juce::File::getSpecialLocation (juce::File::userMusicDirectory),
-                                                           "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+        fileChooser = std::make_unique<juce::FileChooser> (
+            "Select WAV / AIFF / FLAC Percussion Sample for Pad " + juce::String (selectedPadIndex + 1),
+            juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+            "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+
         auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
         fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
         {
-            const auto file = fc.getResult();
-            if (file.existsAsFile())
+            const juce::File chosen = fc.getResult();
+            if (chosen.existsAsFile())
             {
-                audioProcessor.getPercussionEngine().loadSampleFromFile (selectedPadIndex, file);
-                syncSelectedPadUiFromEngine();
+                audioProcessor.getPercussionEngine().loadSampleForPad (selectedPadIndex, chosen);
+                audioProcessor.getPercussionEngine().triggerPadPreview (selectedPadIndex, 0.9f);
                 repaint();
             }
         });
     };
     addAndMakeVisible (loadSampleButton);
 
-    onlineAiToggle.setColour (juce::ToggleButton::textColourId, juce::Colour (0xff38bdf8));
+    onlineAiToggle.setClickingTogglesState (true);
     addAndMakeVisible (onlineAiToggle);
     onlineAiAttachment = std::make_unique<ButtonAttachment> (audioProcessor.apvts, "onlineAiEnabled", onlineAiToggle);
+}
+
+void PrakashOneAudioProcessorEditor::setupLyricsStudioControls()
+{
+    studioLangBox.addItemList (LyricsMelodyStudio::getLanguageNames(), 1);
+    studioLangBox.setSelectedId (1, juce::dontSendNotification);
+    studioLangBox.onChange = [this]()
+    {
+        const int idx = std::max (0, studioLangBox.getSelectedItemIndex());
+        audioProcessor.getLyricsMelodyStudio().setLanguage (static_cast<LyricsMelodyStudio::LanguageMode> (idx));
+    };
+    addAndMakeVisible (studioLangBox);
+
+    studioGenModeBox.addItemList (LyricsMelodyStudio::getGenerationModeNames(), 1);
+    studioGenModeBox.setSelectedId (1, juce::dontSendNotification);
+    studioGenModeBox.onChange = [this]()
+    {
+        const int idx = std::max (0, studioGenModeBox.getSelectedItemIndex());
+        audioProcessor.getLyricsMelodyStudio().setGenerationMode (static_cast<LyricsMelodyStudio::GenerationMode> (idx));
+    };
+    addAndMakeVisible (studioGenModeBox);
+
+    studioPromptEditor.setMultiLine (false);
+    studioPromptEditor.setReturnKeyStartsNewLine (false);
+    studioPromptEditor.setTextToShowWhenEmpty ("Melody mood / raga / taala prompt...", juce::Colours::lightgrey);
+    studioPromptEditor.onTextChange = [this]()
+    {
+        audioProcessor.getLyricsMelodyStudio().setMelodyPrompt (studioPromptEditor.getText());
+    };
+    addAndMakeVisible (studioPromptEditor);
+
+    studioLyricsEditor.setMultiLine (true);
+    studioLyricsEditor.setReturnKeyStartsNewLine (true);
+    studioLyricsEditor.setTextToShowWhenEmpty ("Enter Odia / Hindi / English lyrics here...", juce::Colours::lightgrey);
+    studioLyricsEditor.onTextChange = [this]()
+    {
+        audioProcessor.getLyricsMelodyStudio().setLyricsText (studioLyricsEditor.getText());
+    };
+    addAndMakeVisible (studioLyricsEditor);
+
+    formantOooButton.setClickingTogglesState (true);
+    formantOooButton.setToggleState (true, juce::dontSendNotification);
+    formantOooButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff0284c7));
+    formantOooButton.onClick = [this]()
+    {
+        formantOooButton.setToggleState (true, juce::dontSendNotification);
+        formantAaaButton.setToggleState (false, juce::dontSendNotification);
+        audioProcessor.getFormantGuideSynth().setVowel (FormantGuideSynth::VowelFormant::Ooo);
+        audioProcessor.getFormantGuideSynth().triggerNote (64, 0.85f);
+        studioStatusLabel.setText ("Formant Guide: Ooo", juce::dontSendNotification);
+    };
+    addAndMakeVisible (formantOooButton);
+
+    formantAaaButton.setClickingTogglesState (true);
+    formantAaaButton.setToggleState (false, juce::dontSendNotification);
+    formantAaaButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffea580c));
+    formantAaaButton.onClick = [this]()
+    {
+        formantAaaButton.setToggleState (true, juce::dontSendNotification);
+        formantOooButton.setToggleState (false, juce::dontSendNotification);
+        audioProcessor.getFormantGuideSynth().setVowel (FormantGuideSynth::VowelFormant::Aaa);
+        audioProcessor.getFormantGuideSynth().triggerNote (67, 0.85f);
+        studioStatusLabel.setText ("Formant Guide: Aaa", juce::dontSendNotification);
+    };
+    addAndMakeVisible (formantAaaButton);
+
+    generateMelodyButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff16a34a));
+    generateMelodyButton.onClick = [this]()
+    {
+        auto& studio = audioProcessor.getLyricsMelodyStudio();
+        studio.setLyricsText (studioLyricsEditor.getText());
+        studio.setMelodyPrompt (studioPromptEditor.getText());
+
+        const int targetTrack = 3;
+        const int ch = audioProcessor.getTrackConfig (targetTrack).midiChannel;
+        auto generated = studio.generateMelodyNotes (targetTrack, ch, 60, static_cast<double> (audioProcessor.getPatternLengthBeats()));
+        audioProcessor.replaceNotesForTrack (targetTrack, generated);
+
+        if (!generated.empty())
+            audioProcessor.getFormantGuideSynth().triggerNote (generated.front().noteNumber, 0.85f);
+
+        studioStatusLabel.setText ("Generated " + juce::String (static_cast<int> (generated.size())) + " melody notes",
+                                   juce::dontSendNotification);
+        repaint();
+    };
+    addAndMakeVisible (generateMelodyButton);
+
+    importMidiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2563eb));
+    importMidiButton.onClick = [this]()
+    {
+        fileChooser = std::make_unique<juce::FileChooser> (
+            "Import MIDI File (.mid / .midi)",
+            juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+            "*.mid;*.midi");
+
+        auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles;
+        fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
+        {
+            const juce::File chosen = fc.getResult();
+            if (chosen.existsAsFile())
+            {
+                std::vector<PrakashOneAudioProcessor::MidiNoteEvent> imported;
+                if (MidiStudioIO::importMidiFileToNotes (chosen, imported, 3, 4, 16.0))
+                {
+                    audioProcessor.applyImportedMidiNotes (imported);
+                    studioStatusLabel.setText ("Imported " + juce::String (static_cast<int> (imported.size())) + " MIDI notes",
+                                               juce::dontSendNotification);
+                    repaint();
+                }
+                else
+                {
+                    studioStatusLabel.setText ("Failed to read MIDI file", juce::dontSendNotification);
+                }
+            }
+        });
+    };
+    addAndMakeVisible (importMidiButton);
+
+    saveStudioButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff9333ea));
+    saveStudioButton.onClick = [this]()
+    {
+        fileChooser = std::make_unique<juce::FileChooser> (
+            "Save Lyrics & Melody Studio Session (.json)",
+            juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("PrakashOneStudio.json"),
+            "*.json");
+
+        auto flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting;
+        fileChooser->launchAsync (flags, [this] (const juce::FileChooser& fc)
+        {
+            const juce::File target = fc.getResult();
+            if (target != juce::File())
+            {
+                MidiStudioIO::StudioSaveData saveData;
+                saveData.languageIndex = std::max (0, studioLangBox.getSelectedItemIndex());
+                saveData.generationModeIndex = std::max (0, studioGenModeBox.getSelectedItemIndex());
+                saveData.formantVowelIndex = (audioProcessor.getFormantGuideSynth().getVowel() == FormantGuideSynth::VowelFormant::Aaa) ? 1 : 0;
+                saveData.lyricsText = studioLyricsEditor.getText();
+                saveData.melodyPrompt = studioPromptEditor.getText();
+                saveData.notes = audioProcessor.getActiveNotesSnapshot();
+
+                if (MidiStudioIO::saveStudioDataToFile (target, saveData))
+                    studioStatusLabel.setText ("Saved: " + target.getFileName(), juce::dontSendNotification);
+                else
+                    studioStatusLabel.setText ("Save failed", juce::dontSendNotification);
+            }
+        });
+    };
+    addAndMakeVisible (saveStudioButton);
+
+    studioStatusLabel.setText ("Studio Ready", juce::dontSendNotification);
+    studioStatusLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    studioStatusLabel.setFont (juce::Font (12.0f, juce::Font::bold));
+    addAndMakeVisible (studioStatusLabel);
+
+    const bool vis = showLyricsStudio;
+    studioLangBox.setVisible (vis);
+    studioGenModeBox.setVisible (vis);
+    studioPromptEditor.setVisible (vis);
+    studioLyricsEditor.setVisible (vis);
+    formantOooButton.setVisible (vis);
+    formantAaaButton.setVisible (vis);
+    generateMelodyButton.setVisible (vis);
+    importMidiButton.setVisible (vis);
+    saveStudioButton.setVisible (vis);
+    studioStatusLabel.setVisible (vis);
 }
 
 void PrakashOneAudioProcessorEditor::applyZoomFactor (float newZoomPercent)
 {
     zoomPercent = juce::jlimit (20.0f, 200.0f, newZoomPercent);
     const float scale = zoomPercent / 100.0f;
-    const int baseW = 1180;
-    const int baseH = 760;
 
-    const int targetW = juce::jlimit (760, 2400, static_cast<int> (std::round (baseW * scale)));
-    const int targetH = juce::jlimit (520, 1600, static_cast<int> (std::round (baseH * scale)));
-    setSize (targetW, targetH);
-}
+    const int targetW = juce::jlimit (760, 2200, static_cast<int> (std::round (1180.0f * scale)));
+    const int targetH = juce::jlimit (460, 1480, static_cast<int> (std::round (740.0f * scale)));
 
-void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
-{
-    auto& ai = audioProcessor.getAiMidiEngine();
-    ai.advanceAnimation (1.0f / 30.0f);
-    const auto vis = ai.getVisualBarState();
-
-    const juce::Colour neutralFill (0xff1e293b);
-    const juce::Colour neutralBorder (0xff475569);
-
-    const juce::Colour skyBlueBase (0xff0284c7);
-    const juce::Colour skyBlueGlow (0xff38bdf8);
-
-    const juce::Colour greenBase (0xff15803d);
-    const juce::Colour greenGlow (0xff22c55e);
-
-    const juce::Colour redBase (0xffb91c1c);
-    const juce::Colour redGlow (0xffef4444);
-
-    juce::Colour targetFill = neutralFill;
-    juce::Colour targetBorder = neutralBorder;
-
-    if (vis.status == AiMidiEngine::RequestStatus::Running)
-    {
-        const float wave = 0.5f + 0.5f * std::sin (vis.animationPhase * 4.5f);
-        targetFill = lerpColour (skyBlueBase, skyBlueGlow, wave * 0.65f);
-        targetBorder = skyBlueGlow;
-    }
-    else if (vis.outcome == AiMidiEngine::GenerationOutcome::GeneratedByAi)
-    {
-        const float flash = std::max (0.0f, 1.0f - vis.animationPhase * 0.45f);
-        const float pulse = 0.25f * (0.5f + 0.5f * std::sin (vis.animationPhase * 3.0f));
-        targetFill = lerpColour (greenBase, greenGlow, juce::jlimit (0.0f, 1.0f, flash + pulse));
-        targetBorder = greenGlow;
-    }
-    else if (vis.outcome == AiMidiEngine::GenerationOutcome::NotGeneratedByAi)
-    {
-        const float flash = std::max (0.0f, 1.0f - vis.animationPhase * 0.45f);
-        const float pulse = 0.25f * (0.5f + 0.5f * std::sin (vis.animationPhase * 5.0f));
-        targetFill = lerpColour (redBase, redGlow, juce::jlimit (0.0f, 1.0f, flash + pulse));
-        targetBorder = redGlow;
-    }
-
-    currentAiBarColour = lerpColour (currentAiBarColour, targetFill, 0.28f);
-    currentAiBorderColour = lerpColour (currentAiBorderColour, targetBorder, 0.35f);
-
-    aiPromptEditor.setColour (juce::TextEditor::backgroundColourId, currentAiBarColour);
-    aiPromptEditor.setColour (juce::TextEditor::outlineColourId, currentAiBorderColour);
-    aiPromptEditor.setColour (juce::TextEditor::focusedOutlineColourId, currentAiBorderColour);
-    aiStatusLabel.setText (vis.statusMessage, juce::dontSendNotification);
-    aiStatusLabel.setColour (juce::Label::textColourId, currentAiBorderColour.brighter (0.45f));
+    if (getWidth() != targetW || getHeight() != targetH)
+        setSize (targetW, targetH);
+    else
+        resized();
 }
 
 void PrakashOneAudioProcessorEditor::syncTrackUiFromProcessor()
 {
-    const auto presets = PrakashOneAudioProcessor::getInstrumentPresetNames();
+    const juce::StringArray presets = PrakashOneAudioProcessor::getInstrumentPresetNames();
+
     for (int t = 0; t < PrakashOneAudioProcessor::numTracks; ++t)
     {
         const auto cfg = audioProcessor.getTrackConfig (t);
         auto& row = trackRows[static_cast<size_t> (t)];
 
-        const int presetIdx = presets.indexOf (cfg.instrumentPreset);
-        if (presetIdx >= 0)
-            row.instrumentBox.setSelectedId (presetIdx + 1, juce::dontSendNotification);
-
+        int presetIdx = presets.indexOf (cfg.instrumentPreset);
+        if (presetIdx < 0)
+            presetIdx = 0;
+        row.instrumentBox.setSelectedItemIndex (presetIdx, juce::dontSendNotification);
         row.channelBox.setSelectedId (juce::jlimit (1, 16, cfg.midiChannel), juce::dontSendNotification);
         row.aiToggle.setToggleState (cfg.aiEnabled, juce::dontSendNotification);
         row.muteBtn.setToggleState (cfg.muted, juce::dontSendNotification);
@@ -382,21 +518,21 @@ void PrakashOneAudioProcessorEditor::syncTrackUiFromProcessor()
 
 void PrakashOneAudioProcessorEditor::syncSelectedPadUiFromEngine()
 {
-    const auto slot = audioProcessor.getPercussionEngine().getPadSlotSnapshot (selectedPadIndex);
-    padPitchSlider.setValue (slot.pitchSemitones, juce::dontSendNotification);
-    padTuneSlider.setValue (slot.fineTuneCents, juce::dontSendNotification);
-    padRhythmSlider.setValue (slot.rhythmDensity, juce::dontSendNotification);
-    padSwingSlider.setValue (slot.swingAmount, juce::dontSendNotification);
-    padGainSlider.setValue (slot.gain, juce::dontSendNotification);
+    const auto padCfg = audioProcessor.getPercussionEngine().getPadConfig (selectedPadIndex);
+    padPitchSlider.setValue (padCfg.pitchSemitones, juce::dontSendNotification);
+    padTuneSlider.setValue (padCfg.fineTuneCents, juce::dontSendNotification);
+    padRhythmSlider.setValue (padCfg.rhythmDensity, juce::dontSendNotification);
+    padSwingSlider.setValue (padCfg.swingAmount, juce::dontSendNotification);
+    padGainSlider.setValue (padCfg.gain, juce::dontSendNotification);
 }
 
 int PrakashOneAudioProcessorEditor::hitTestPercussionPad (int x, int y) const
 {
-    if (!padGridBounds.contains (x, y) || padGridBounds.isEmpty())
+    if (!padGridBounds.contains (x, y))
         return -1;
 
-    const int cols = 10;
-    const int rows = 4;
+    constexpr int cols = 8;
+    constexpr int rows = 5;
     const int cellW = padGridBounds.getWidth() / cols;
     const int cellH = padGridBounds.getHeight() / rows;
     if (cellW <= 0 || cellH <= 0)
@@ -408,13 +544,52 @@ int PrakashOneAudioProcessorEditor::hitTestPercussionPad (int x, int y) const
     return (idx >= 0 && idx < PercussionEngine::numPads) ? idx : -1;
 }
 
+void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
+{
+    auto& aiEngine = audioProcessor.getAiMidiEngine();
+    aiEngine.tickAnimation (1.0f / 30.0f);
+
+    const auto state = aiEngine.getStatusState();
+    const float phase = aiEngine.getAnimationPhase();
+    const float pulse = 0.5f + 0.5f * std::sin (phase * juce::MathConstants<float>::twoPi);
+
+    if (state == AiMidiEngine::StatusState::Working)
+    {
+        currentAiBarColour = juce::Colour (0xff1d4ed8).interpolatedWith (juce::Colour (0xff0ea5e9), pulse);
+        currentAiBorderColour = juce::Colour (0xff38bdf8);
+    }
+    else if (state == AiMidiEngine::StatusState::StagedReady)
+    {
+        currentAiBarColour = juce::Colour (0xff0f766e).interpolatedWith (juce::Colour (0xff10b981), pulse * 0.6f);
+        currentAiBorderColour = juce::Colour (0xff34d399);
+    }
+    else if (state == AiMidiEngine::StatusState::Error)
+    {
+        currentAiBarColour = juce::Colour (0xff991b1b).interpolatedWith (juce::Colour (0xffef4444), pulse * 0.5f);
+        currentAiBorderColour = juce::Colour (0xfff87171);
+    }
+    else
+    {
+        currentAiBarColour = juce::Colour (0xff1e293b);
+        currentAiBorderColour = juce::Colour (0xff475569);
+    }
+
+    aiStatusLabel.setText (aiEngine.getStatusMessage(), juce::dontSendNotification);
+}
+
+void PrakashOneAudioProcessorEditor::timerCallback()
+{
+    updateAiBarAnimationVisuals();
+    masterMonitorController.syncFromProcessor();
+    repaint();
+}
+
 bool PrakashOneAudioProcessorEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (const auto& f : files)
     {
-        const juce::String lower = f.toLowerCase();
-        if (lower.endsWith (".wav") || lower.endsWith (".aif") || lower.endsWith (".aiff")
-            || lower.endsWith (".flac") || lower.endsWith (".ogg"))
+        const juce::File file (f);
+        if (file.hasFileExtension ("wav;aif;aiff;flac;ogg;mid;midi;json"))
             return true;
     }
     return false;
@@ -422,36 +597,68 @@ bool PrakashOneAudioProcessorEditor::isInterestedInFileDrag (const juce::StringA
 
 void PrakashOneAudioProcessorEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    int targetPad = hitTestPercussionPad (x, y);
-    if (targetPad < 0)
-        targetPad = selectedPadIndex;
+    for (const auto& f : files)
+    {
+        const juce::File file (f);
+        if (!file.existsAsFile())
+            continue;
 
-    selectedPadIndex = targetPad;
-    audioProcessor.getPercussionEngine().loadSamplesFromFiles (files, targetPad);
-    syncSelectedPadUiFromEngine();
-    repaint();
-}
+        if (file.hasFileExtension ("mid;midi"))
+        {
+            std::vector<PrakashOneAudioProcessor::MidiNoteEvent> imported;
+            if (MidiStudioIO::importMidiFileToNotes (file, imported, 3, 4, 16.0))
+            {
+                audioProcessor.applyImportedMidiNotes (imported);
+                studioStatusLabel.setText ("Dropped MIDI: " + file.getFileName(), juce::dontSendNotification);
+            }
+            repaint();
+            return;
+        }
 
-void PrakashOneAudioProcessorEditor::timerCallback()
-{
-    updateAiBarAnimationVisuals();
-    repaint();
+        if (file.hasFileExtension ("json"))
+        {
+            MidiStudioIO::StudioSaveData loaded;
+            if (MidiStudioIO::loadStudioDataFromFile (file, loaded))
+            {
+                studioLangBox.setSelectedItemIndex (loaded.languageIndex, juce::dontSendNotification);
+                studioGenModeBox.setSelectedItemIndex (loaded.generationModeIndex, juce::dontSendNotification);
+                studioLyricsEditor.setText (loaded.lyricsText, juce::dontSendNotification);
+                studioPromptEditor.setText (loaded.melodyPrompt, juce::dontSendNotification);
+                audioProcessor.getLyricsMelodyStudio().setLanguage (static_cast<LyricsMelodyStudio::LanguageMode> (loaded.languageIndex));
+                audioProcessor.getLyricsMelodyStudio().setGenerationMode (static_cast<LyricsMelodyStudio::GenerationMode> (loaded.generationModeIndex));
+                audioProcessor.getLyricsMelodyStudio().setLyricsText (loaded.lyricsText);
+                audioProcessor.getLyricsMelodyStudio().setMelodyPrompt (loaded.melodyPrompt);
+                audioProcessor.applyImportedMidiNotes (loaded.notes);
+                studioStatusLabel.setText ("Loaded Session: " + file.getFileName(), juce::dontSendNotification);
+            }
+            repaint();
+            return;
+        }
+
+        const int hitPad = hitTestPercussionPad (x, y);
+        const int targetPad = (hitPad >= 0) ? hitPad : selectedPadIndex;
+        audioProcessor.getPercussionEngine().loadSampleForPad (targetPad, file);
+        selectedPadIndex = targetPad;
+        syncSelectedPadUiFromEngine();
+        repaint();
+        return;
+    }
 }
 
 void PrakashOneAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff090d16));
+    g.fillAll (juce::Colour (0xff0b1120));
 
-    auto bounds = getLocalBounds();
-    const int topH = 74;
-    const int aiBarH = 44;
-    const int percH = 225;
+    const auto bounds = getLocalBounds();
+    const int topBarH = 44;
+    const int aiBarH = 38;
+    const int percH = juce::jlimit (150, 230, bounds.getHeight() / 4);
 
-    auto topArea = bounds.removeFromTop (topH);
+    auto topArea = bounds.removeFromTop (topBarH);
     auto aiArea = bounds.removeFromTop (aiBarH);
     auto percArea = bounds.removeFromBottom (percH);
 
-    const int trackPanelW = juce::jlimit (260, 440, static_cast<int> (bounds.getWidth() * 0.32f));
+    const int trackPanelW = juce::jlimit (250, 340, bounds.getWidth() / 4);
     auto trackArea = bounds.removeFromLeft (trackPanelW);
     auto pianoArea = bounds;
 
@@ -460,6 +667,14 @@ void PrakashOneAudioProcessorEditor::paint (juce::Graphics& g)
     drawTrackPanelBackground (g, trackArea);
     drawPianoRollArea (g, pianoArea);
     drawPercussionRackArea (g, percArea);
+
+    if (showLyricsStudio)
+    {
+        auto studioArea = getLocalBounds().reduced (60, 56);
+        studioArea.removeFromTop (44);
+        studioArea.removeFromBottom (140);
+        drawLyricsStudioOverlay (g, studioArea);
+    }
 }
 
 void PrakashOneAudioProcessorEditor::drawTopHeader (juce::Graphics& g, juce::Rectangle<int> area)
@@ -467,246 +682,344 @@ void PrakashOneAudioProcessorEditor::drawTopHeader (juce::Graphics& g, juce::Rec
     g.setColour (juce::Colour (0xff111827));
     g.fillRect (area);
     g.setColour (juce::Colour (0xff1f2937));
-    g.drawLine (static_cast<float> (area.getX()), static_cast<float> (area.getBottom() - 1),
-                static_cast<float> (area.getRight()), static_cast<float> (area.getBottom() - 1), 1.0f);
+    g.drawHorizontalLine (area.getBottom() - 1, static_cast<float> (area.getX()), static_cast<float> (area.getRight()));
 
     g.setColour (juce::Colours::white);
-    g.setFont (makeFont (20.0f, true));
-    g.drawText ("Prakash One", area.getX() + 14, area.getY() + 8, 175, 28, juce::Justification::centredLeft);
-
-    const juce::String bpmStr = "BPM: " + juce::String (audioProcessor.getEffectiveBpm(), 1);
-    const juce::String stateStr = (audioProcessor.getTransportState() == PrakashOneAudioProcessor::TransportState::Playing)
-                                      ? "PLAYING"
-                                      : ((audioProcessor.getTransportState() == PrakashOneAudioProcessor::TransportState::Paused)
-                                             ? "PAUSED"
-                                             : "STOPPED");
-    g.setColour (juce::Colour (0xff38bdf8));
-    g.setFont (makeFont (12.0f, true));
-    g.drawText (stateStr + "  |  " + bpmStr, area.getX() + 14, area.getY() + 40, 210, 22, juce::Justification::centredLeft);
+    g.setFont (juce::Font (15.0f, juce::Font::bold));
+    g.drawText ("Prakash One", area.getX() + 10, area.getY(), 115, area.getHeight(), juce::Justification::centredLeft);
 }
 
 void PrakashOneAudioProcessorEditor::drawAiSearchBarArea (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    g.setColour (juce::Colour (0xff0f172a));
-    g.fillRect (area);
+    auto barRect = area.reduced (8, 4).toFloat();
+    g.setColour (currentAiBarColour);
+    g.fillRoundedRectangle (barRect, 6.0f);
 
-    auto glowRect = area.reduced (6, 4).toFloat();
-    g.setColour (currentAiBorderColour.withAlpha (0.35f));
-    g.drawRoundedRectangle (glowRect.expanded (1.5f), 7.0f, 2.0f);
+    g.setColour (currentAiBorderColour);
+    g.drawRoundedRectangle (barRect, 6.0f, 1.5f);
 }
 
 void PrakashOneAudioProcessorEditor::drawTrackPanelBackground (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    g.setColour (juce::Colour (0xff111827));
+    g.setColour (juce::Colour (0xff0f172a));
     g.fillRect (area);
+    g.setColour (juce::Colour (0xff1e293b));
+    g.drawVerticalLine (area.getRight() - 1, static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
 
-    const int rowH = std::max (28, area.getHeight() / PrakashOneAudioProcessor::numTracks);
+    const int rowH = std::max (24, area.getHeight() / PrakashOneAudioProcessor::numTracks);
     for (int t = 0; t < PrakashOneAudioProcessor::numTracks; ++t)
     {
-        juce::Rectangle<int> r (area.getX() + 4, area.getY() + t * rowH + 2, area.getWidth() - 8, rowH - 4);
-        const bool aiOn = audioProcessor.isTrackAiEnabled (t);
-        g.setColour (aiOn ? juce::Colour (0xff172554).withAlpha (0.45f) : juce::Colour (0xff1f2937));
-        g.fillRoundedRectangle (r.toFloat(), 5.0f);
+        const int y = area.getY() + t * rowH;
+        auto rowRect = juce::Rectangle<int> (area.getX(), y, area.getWidth() - 1, rowH);
 
-        g.setColour (aiOn ? juce::Colour (0xff38bdf8).withAlpha (0.5f) : juce::Colour (0xffef4444).withAlpha (0.45f));
-        g.drawRoundedRectangle (r.toFloat(), 5.0f, 1.0f);
+        g.setColour ((t % 2 == 0) ? juce::Colour (0xff131c31) : juce::Colour (0xff0f172a));
+        g.fillRect (rowRect);
+
+        const bool aiOn = audioProcessor.isTrackAiEnabled (t);
+        g.setColour (aiOn ? juce::Colour (0xff22c55e) : juce::Colour (0xffef4444));
+        g.fillEllipse (static_cast<float> (rowRect.getX() + 6), static_cast<float> (rowRect.getCentreY() - 4), 8.0f, 8.0f);
+
+        const auto cfg = audioProcessor.getTrackConfig (t);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::Font (11.5f, juce::Font::bold));
+        g.drawText (juce::String (t + 1) + ". " + cfg.name,
+                    rowRect.getX() + 18, rowRect.getY() + 2, 92, 16, juce::Justification::centredLeft);
+
+        g.setColour (juce::Colour (0xff94a3b8));
+        g.drawHorizontalLine (rowRect.getBottom() - 1, static_cast<float> (rowRect.getX()), static_cast<float> (rowRect.getRight()));
     }
 }
 
 void PrakashOneAudioProcessorEditor::drawPianoRollArea (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    pianoRollBounds = area.reduced (6, 4);
-    g.setColour (juce::Colour (0xff0b1120));
-    g.fillRoundedRectangle (pianoRollBounds.toFloat(), 6.0f);
+    pianoRollBounds = area;
+    g.setColour (juce::Colour (0xff090d16));
+    g.fillRect (area);
 
-    g.setColour (juce::Colour (0xff1e293b));
-    g.drawRoundedRectangle (pianoRollBounds.toFloat(), 6.0f, 1.0f);
-
+    const int numTracks = PrakashOneAudioProcessor::numTracks;
     const int totalBeats = std::max (1, audioProcessor.getPatternLengthBeats());
-    const int minNote = 36;
-    const int maxNote = 84;
-    const int noteSpan = std::max (1, maxNote - minNote);
+    const float laneH = static_cast<float> (area.getHeight()) / static_cast<float> (numTracks);
+    const float beatW = static_cast<float> (area.getWidth()) / static_cast<float> (totalBeats);
 
-    const float w = static_cast<float> (pianoRollBounds.getWidth());
-    const float h = static_cast<float> (pianoRollBounds.getHeight());
-
+    // Beat & track grid
     for (int b = 0; b <= totalBeats; ++b)
     {
-        const float x = pianoRollBounds.getX() + (static_cast<float> (b) / static_cast<float> (totalBeats)) * w;
-        g.setColour ((b % 4 == 0) ? juce::Colour (0xff334155) : juce::Colour (0xff172033));
-        g.drawVerticalLine (static_cast<int> (std::round (x)), static_cast<float> (pianoRollBounds.getY()),
-                            static_cast<float> (pianoRollBounds.getBottom()));
+        const float x = static_cast<float> (area.getX()) + static_cast<float> (b) * beatW;
+        g.setColour ((b % 4 == 0) ? juce::Colour (0xff334155) : juce::Colour (0xff1e293b));
+        g.drawVerticalLine (static_cast<int> (std::round (x)), static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
     }
 
-    const auto notes = audioProcessor.getActiveNotesSnapshot();
-    const float noteRowH = std::max (3.0f, h / static_cast<float> (noteSpan));
-    for (const auto& ev : notes)
+    for (int t = 0; t < numTracks; ++t)
     {
-        const float nx = pianoRollBounds.getX()
-                         + (static_cast<float> (std::fmod (ev.startBeat, static_cast<double> (totalBeats))) / static_cast<float> (totalBeats)) * w;
-        const float nw = std::max (4.0f, static_cast<float> (ev.lengthBeats / static_cast<double> (totalBeats)) * w);
-        const float normPitch = 1.0f - juce::jlimit (0.0f, 1.0f, static_cast<float> (ev.noteNumber - minNote) / static_cast<float> (noteSpan));
-        const float ny = pianoRollBounds.getY() + normPitch * (h - noteRowH);
-
-        const juce::Colour trackCol = juce::Colour::fromHSV (static_cast<float> (ev.trackIndex) / static_cast<float> (PrakashOneAudioProcessor::numTracks),
-                                                             0.75f, 0.90f, 0.90f);
-        g.setColour (trackCol);
-        g.fillRoundedRectangle (nx, ny, nw, noteRowH, 2.0f);
+        const float y = static_cast<float> (area.getY()) + static_cast<float> (t) * laneH;
+        g.setColour (juce::Colour (0xff1e293b));
+        g.drawHorizontalLine (static_cast<int> (std::round (y)), static_cast<float> (area.getX()), static_cast<float> (area.getRight()));
     }
 
-    const double beatPos = audioProcessor.getCurrentBeatPosition();
-    const float playX = pianoRollBounds.getX() + static_cast<float> (beatPos / static_cast<double> (totalBeats)) * w;
-    g.setColour (juce::Colour (0xfffacc15));
-    g.drawLine (playX, static_cast<float> (pianoRollBounds.getY()), playX, static_cast<float> (pianoRollBounds.getBottom()), 2.0f);
+    // Active notes
+    const auto activeNotes = audioProcessor.getActiveNotesSnapshot();
+    for (const auto& n : activeNotes)
+    {
+        if (n.trackIndex < 0 || n.trackIndex >= numTracks)
+            continue;
+
+        const bool aiOn = audioProcessor.isTrackAiEnabled (n.trackIndex);
+        const float x = static_cast<float> (area.getX()) + static_cast<float> (n.startBeat) * beatW;
+        const float w = std::max (4.0f, static_cast<float> (n.lengthBeats) * beatW - 2.0f);
+        const float y = static_cast<float> (area.getY()) + static_cast<float> (n.trackIndex) * laneH + 3.0f;
+        const float h = std::max (6.0f, laneH - 6.0f);
+
+        g.setColour (aiOn ? juce::Colour (0xff38bdf8) : juce::Colour (0xfff59e0b));
+        g.fillRoundedRectangle (x, y, w, h, 3.0f);
+    }
+
+    // Staged AI preview notes (dashed outline before Push)
+    const auto stagedNotes = audioProcessor.getStagedNotesSnapshot();
+    for (const auto& sn : stagedNotes)
+    {
+        if (sn.trackIndex < 0 || sn.trackIndex >= numTracks)
+            continue;
+
+        const float x = static_cast<float> (area.getX()) + static_cast<float> (sn.startBeat) * beatW;
+        const float w = std::max (4.0f, static_cast<float> (sn.lengthBeats) * beatW - 2.0f);
+        const float y = static_cast<float> (area.getY()) + static_cast<float> (sn.trackIndex) * laneH + 2.0f;
+        const float h = std::max (6.0f, laneH - 4.0f);
+
+        g.setColour (juce::Colour (0xffa855f7).withAlpha (0.35f));
+        g.fillRoundedRectangle (x, y, w, h, 3.0f);
+        g.setColour (juce::Colour (0xffe879f9));
+        g.drawRoundedRectangle (x, y, w, h, 3.0f, 1.5f);
+    }
+
+    // Playhead line
+    const double playheadBeat = std::fmod (audioProcessor.getCurrentBeatPosition(), static_cast<double> (totalBeats));
+    const float playheadX = static_cast<float> (area.getX()) + static_cast<float> (playheadBeat) * beatW;
+    g.setColour (juce::Colour (0xfff43f5e));
+    g.drawVerticalLine (static_cast<int> (std::round (playheadX)), static_cast<float> (area.getY()), static_cast<float> (area.getBottom()));
 }
 
 void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    percussionRackBounds = area.reduced (6, 4);
+    percussionRackBounds = area;
     g.setColour (juce::Colour (0xff111827));
-    g.fillRoundedRectangle (percussionRackBounds.toFloat(), 6.0f);
-    g.setColour (juce::Colour (0xff273549));
-    g.drawRoundedRectangle (percussionRackBounds.toFloat(), 6.0f, 1.0f);
+    g.fillRect (area);
+    g.setColour (juce::Colour (0xff334155));
+    g.drawHorizontalLine (area.getY(), static_cast<float> (area.getX()), static_cast<float> (area.getRight()));
 
-    auto rackLayout = percussionRackBounds;
-    const int leftControlsW = juce::jmin (470, rackLayout.getWidth() / 2);
-    auto leftBox = rackLayout.removeFromLeft (leftControlsW).reduced (8);
-    padGridBounds = rackLayout.reduced (8);
+    auto inner = area.reduced (8, 6);
+    const int controlsW = juce::jlimit (290, 380, inner.getWidth() / 3);
+    auto controlsArea = inner.removeFromRight (controlsW);
+    inner.removeFromRight (8);
+    padGridBounds = inner;
 
-    const auto summary = audioProcessor.getPercussionEngine().getLastArrangementSummary();
-    g.setColour (summary.usedOnlineAi ? juce::Colour (0xff38bdf8) : juce::Colour (0xffa3e635));
-    g.setFont (makeFont (12.0f, true));
-    g.drawText ("FPC 40-Pad Rack  |  " + summary.aiPlanNotes,
-                leftBox.getX(), leftBox.getY() - 2, leftBox.getWidth(), 18, juce::Justification::centredLeft);
+    g.setColour (juce::Colour (0xff0f172a));
+    g.fillRoundedRectangle (controlsArea.toFloat(), 6.0f);
+    g.setColour (juce::Colour (0xff1e293b));
+    g.drawRoundedRectangle (controlsArea.toFloat(), 6.0f, 1.0f);
 
-    const int cols = 10;
-    const int rows = 4;
+    constexpr int cols = 8;
+    constexpr int rows = 5;
     const int cellW = padGridBounds.getWidth() / cols;
     const int cellH = padGridBounds.getHeight() / rows;
 
-    for (int p = 0; p < PercussionEngine::numPads; ++p)
+    auto& perc = audioProcessor.getPercussionEngine();
+    const int activeStep = perc.getCurrentStep();
+
+    for (int i = 0; i < PercussionEngine::numPads; ++i)
     {
-        const int r = p / cols;
-        const int c = p % cols;
-        juce::Rectangle<int> padRect (padGridBounds.getX() + c * cellW + 2,
-                                     padGridBounds.getY() + r * cellH + 2,
-                                     std::max (8, cellW - 4),
-                                     std::max (8, cellH - 4));
+        const int r = i / cols;
+        const int c = i % cols;
+        auto cell = juce::Rectangle<int> (padGridBounds.getX() + c * cellW + 2,
+                                         padGridBounds.getY() + r * cellH + 2,
+                                         std::max (8, cellW - 4),
+                                         std::max (8, cellH - 4));
 
-        const auto slot = audioProcessor.getPercussionEngine().getPadSlotSnapshot (p);
-        const bool selected = (p == selectedPadIndex);
+        const bool isSelected = (i == selectedPadIndex);
+        const bool isStepActive = perc.isPadStepActive (i, activeStep);
+        const auto padCfg = perc.getPadConfig (i);
 
-        juce::Colour fill = slot.hasSampleLoaded ? juce::Colour (0xff1e3a8a) : juce::Colour (0xff1f2937);
-        if (slot.isPlayingVoice)
-            fill = juce::Colour (0xff0284c7);
-        if (selected)
-            fill = fill.brighter (0.25f);
+        juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb)
+                                          : (padCfg.hasSampleLoaded ? juce::Colour (0xff1e3a8a) : juce::Colour (0xff1e293b));
+        if (isStepActive)
+            baseCol = baseCol.brighter (0.35f);
 
-        g.setColour (fill);
-        g.fillRoundedRectangle (padRect.toFloat(), 4.0f);
+        g.setColour (baseCol);
+        g.fillRoundedRectangle (cell.toFloat(), 4.0f);
 
-        g.setColour (selected ? juce::Colour (0xfffacc15) : juce::Colour (0xff475569));
-        g.drawRoundedRectangle (padRect.toFloat(), 4.0f, selected ? 2.0f : 1.0f);
+        g.setColour (isSelected ? juce::Colour (0xff93c5fd) : juce::Colour (0xff475569));
+        g.drawRoundedRectangle (cell.toFloat(), 4.0f, isSelected ? 2.0f : 1.0f);
 
         g.setColour (juce::Colours::white);
-        g.setFont (makeFont (10.0f, true));
-        g.drawText (juce::String (p + 1), padRect.reduced (2), juce::Justification::topLeft);
-        g.setFont (makeFont (9.0f, false));
-        g.drawText (slot.label, padRect.reduced (2, 12), juce::Justification::centred);
+        g.setFont (juce::Font (10.0f, juce::Font::bold));
+        g.drawText (juce::String (i + 1) + ":" + padCfg.name.substring (0, 6),
+                    cell.reduced (2), juce::Justification::centred);
     }
+}
+
+void PrakashOneAudioProcessorEditor::drawLyricsStudioOverlay (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    g.setColour (juce::Colour (0xe6090d16));
+    g.fillRoundedRectangle (area.toFloat(), 10.0f);
+
+    g.setColour (juce::Colour (0xff6366f1));
+    g.drawRoundedRectangle (area.toFloat(), 10.0f, 2.0f);
+
+    g.setColour (juce::Colours::white);
+    g.setFont (juce::Font (15.0f, juce::Font::bold));
+    g.drawText ("Lyrics & Melody Studio (Odia / Hindi / English + Ooo/Aaa Formant Guide + MIDI/Save)",
+                area.getX() + 14, area.getY() + 6, area.getWidth() - 28, 22, juce::Justification::centredLeft);
 }
 
 void PrakashOneAudioProcessorEditor::resized()
 {
-    auto bounds = getLocalBounds();
-    const int topH = 74;
-    const int aiBarH = 44;
-    const int percH = 225;
+    const auto bounds = getLocalBounds();
+    const int topBarH = 44;
+    const int aiBarH = 38;
+    const int percH = juce::jlimit (150, 230, bounds.getHeight() / 4);
 
-    auto topArea = bounds.removeFromTop (topH);
+    auto topArea = bounds.removeFromTop (topBarH);
     auto aiArea = bounds.removeFromTop (aiBarH);
     auto percArea = bounds.removeFromBottom (percH);
 
-    const int trackPanelW = juce::jlimit (260, 440, static_cast<int> (bounds.getWidth() * 0.32f));
+    const int trackPanelW = juce::jlimit (250, 340, bounds.getWidth() / 4);
     auto trackArea = bounds.removeFromLeft (trackPanelW);
 
-    int x = topArea.getX() + 225;
-    playButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 64;
-    pauseButton.setBounds (x, topArea.getY() + 14, 62, 30); x += 68;
-    stopButton.setBounds (x, topArea.getY() + 14, 58, 30); x += 68;
-    masterMonitorController.attachButtonsToParent (
-        *this,
-        { x, topArea.getY() + 15, 210, 28 },
-        [this] { audioProcessor.masterPlayAll(); repaint(); },
-        [this]
-        {
-            audioProcessor.setMasterListenActive (masterMonitorController.isListenPushed());
-            repaint();
-        });
-    x += 218;
-    styleComboBox.setBounds (x, topArea.getY() + 14, 185, 30); x += 195;
+    // Top header layout
+    auto topInner = topArea.reduced (8, 6);
+    topInner.removeFromLeft (115);
 
-    const int knobW = 64;
-    const int knobH = 56;
-    speedLabel.setBounds (x, topArea.getY() + 2, knobW, 14);
-    speedSlider.setBounds (x, topArea.getY() + 16, knobW, knobH); x += knobW + 6;
+    playButton.setBounds (topInner.removeFromLeft (52));
+    topInner.removeFromLeft (4);
+    pauseButton.setBounds (topInner.removeFromLeft (56));
+    topInner.removeFromLeft (4);
+    masterMonitorController.layoutControls (topInner);
+    topInner.removeFromLeft (4);
+    stopButton.setBounds (topInner.removeFromLeft (50));
+    topInner.removeFromLeft (6);
+    lyricsTabButton.setBounds (topInner.removeFromLeft (96));
+    topInner.removeFromLeft (6);
 
-    rhythmLabel.setBounds (x, topArea.getY() + 2, knobW, 14);
-    rhythmSlider.setBounds (x, topArea.getY() + 16, knobW, knobH); x += knobW + 6;
+    styleComboBox.setBounds (topInner.removeFromLeft (juce::jlimit (130, 195, topInner.getWidth() / 4)));
+    topInner.removeFromLeft (6);
 
-    swingLabel.setBounds (x, topArea.getY() + 2, knobW, 14);
-    swingSlider.setBounds (x, topArea.getY() + 16, knobW, knobH);
+    auto zoomArea = topInner.removeFromRight (juce::jlimit (120, 175, topInner.getWidth() / 4));
+    zoomLabel.setBounds (zoomArea.removeFromLeft (38));
+    zoomSlider.setBounds (zoomArea);
 
-    zoomLabel.setBounds (topArea.getRight() - 210, topArea.getY() + 20, 56, 22);
-    zoomSlider.setBounds (topArea.getRight() - 152, topArea.getY() + 18, 140, 26);
+    auto placeParamPair = [&] (juce::Label& lbl, juce::Slider& sld, int w)
+    {
+        if (topInner.getWidth() < w + 48)
+            return;
+        lbl.setBounds (topInner.removeFromLeft (48));
+        sld.setBounds (topInner.removeFromLeft (w));
+        topInner.removeFromLeft (4);
+    };
 
-    auto aiInner = aiArea.reduced (10, 7);
-    aiProviderBox.setBounds (aiInner.removeFromLeft (165));
-    aiInner.removeFromLeft (6);
-    aiApiKeyEditor.setBounds (aiInner.removeFromLeft (170));
-    aiInner.removeFromLeft (6);
-    pushAiButton.setBounds (aiInner.removeFromRight (64));
+    placeParamPair (speedLabel, speedSlider, 82);
+    placeParamPair (rhythmLabel, rhythmSlider, 82);
+    placeParamPair (swingLabel, swingSlider, 82);
+
+    // AI search bar layout
+    auto aiInner = aiArea.reduced (12, 7);
+    pushAiButton.setBounds (aiInner.removeFromRight (56));
+    aiInner.removeFromRight (5);
+    runAiButton.setBounds (aiInner.removeFromRight (52));
     aiInner.removeFromRight (6);
-    runAiButton.setBounds (aiInner.removeFromRight (64));
-    aiInner.removeFromRight (8);
-    aiStatusLabel.setBounds (aiInner.removeFromRight (200));
+    aiStatusLabel.setBounds (aiInner.removeFromRight (juce::jlimit (120, 210, aiInner.getWidth() / 4)));
     aiInner.removeFromRight (6);
+    aiProviderBox.setBounds (aiInner.removeFromLeft (juce::jlimit (95, 135, aiInner.getWidth() / 5)));
+    aiInner.removeFromLeft (5);
+    aiApiKeyEditor.setBounds (aiInner.removeFromLeft (juce::jlimit (110, 170, aiInner.getWidth() / 4)));
+    aiInner.removeFromLeft (5);
     aiPromptEditor.setBounds (aiInner);
 
-    const int rowH = std::max (28, trackArea.getHeight() / PrakashOneAudioProcessor::numTracks);
+    // 9-Track panel layout
+    const int rowH = std::max (24, trackArea.getHeight() / PrakashOneAudioProcessor::numTracks);
     for (int t = 0; t < PrakashOneAudioProcessor::numTracks; ++t)
     {
+        const int y = trackArea.getY() + t * rowH;
+        auto rowRect = juce::Rectangle<int> (trackArea.getX() + 108, y + 3, trackArea.getWidth() - 114, std::max (18, rowH - 6));
         auto& row = trackRows[static_cast<size_t> (t)];
-        juce::Rectangle<int> r (trackArea.getX() + 8, trackArea.getY() + t * rowH + 4, trackArea.getWidth() - 16, rowH - 8);
 
-        row.soloBtn.setBounds (r.removeFromRight (26));
-        r.removeFromRight (3);
-        row.muteBtn.setBounds (r.removeFromRight (26));
-        r.removeFromRight (4);
-        row.aiToggle.setBounds (r.removeFromRight (44));
-        r.removeFromRight (4);
-        row.channelBox.setBounds (r.removeFromRight (68));
-        r.removeFromRight (4);
-        row.instrumentBox.setBounds (r);
+        row.soloBtn.setBounds (rowRect.removeFromRight (22));
+        rowRect.removeFromRight (2);
+        row.muteBtn.setBounds (rowRect.removeFromRight (22));
+        rowRect.removeFromRight (2);
+        row.aiToggle.setBounds (rowRect.removeFromRight (38));
+        rowRect.removeFromRight (2);
+        row.channelBox.setBounds (rowRect.removeFromRight (56));
+        rowRect.removeFromRight (2);
+        row.instrumentBox.setBounds (rowRect);
     }
 
-    auto percAreaCopy = percArea.reduced (6, 4);
-    const int leftControlsW = juce::jmin (470, percAreaCopy.getWidth() / 2);
-    auto leftBox = percAreaCopy.removeFromLeft (leftControlsW).reduced (8);
-    auto topPercRow = leftBox.removeFromTop (30).withTrimmedTop (14);
-    loadSampleButton.setBounds (topPercRow.removeFromLeft (115));
-    topPercRow.removeFromLeft (12);
-    onlineAiToggle.setBounds (topPercRow.removeFromLeft (120));
+    // Percussion controls layout
+    auto percInner = percArea.reduced (8, 6);
+    const int controlsW = juce::jlimit (290, 380, percInner.getWidth() / 3);
+    auto controlsArea = percInner.removeFromRight (controlsW).reduced (8, 6);
 
-    auto knobRow = leftBox.withTrimmedTop (8);
-    const int pKnobW = std::max (56, knobRow.getWidth() / 5);
-    juce::Slider* pSliders[5] = { &padPitchSlider, &padTuneSlider, &padRhythmSlider, &padSwingSlider, &padGainSlider };
-    juce::Label* pLabels[5]   = { &padPitchLabel, &padTuneLabel, &padRhythmLabel, &padSwingLabel, &padGainLabel };
+    auto topBtnRow = controlsArea.removeFromTop (24);
+    loadSampleButton.setBounds (topBtnRow.removeFromLeft (98));
+    topBtnRow.removeFromLeft (8);
+    onlineAiToggle.setBounds (topBtnRow);
+    controlsArea.removeFromTop (4);
 
-    for (int k = 0; k < 5; ++k)
+    const int sliderRows = 5;
+    const int eachRowH = std::max (18, controlsArea.getHeight() / sliderRows);
+
+    auto layoutPadRow = [&] (juce::Label& lbl, juce::Slider& sld)
     {
-        const int kx = knobRow.getX() + k * pKnobW;
-        pLabels[k]->setBounds (kx, knobRow.getY(), pKnobW, 14);
-        pSliders[k]->setBounds (kx, knobRow.getY() + 14, pKnobW, knobRow.getHeight() - 14);
-    }
+        auto r = controlsArea.removeFromTop (eachRowH);
+        lbl.setBounds (r.removeFromLeft (68));
+        sld.setBounds (r);
+    };
+
+    layoutPadRow (padPitchLabel, padPitchSlider);
+    layoutPadRow (padTuneLabel, padTuneSlider);
+    layoutPadRow (padRhythmLabel, padRhythmSlider);
+    layoutPadRow (padSwingLabel, padSwingSlider);
+    layoutPadRow (padGainLabel, padGainSlider);
+
+    // Lyrics & Melody Studio overlay layout
+    auto studioArea = getLocalBounds().reduced (60, 56);
+    studioArea.removeFromTop (44);
+    studioArea.removeFromBottom (140);
+    auto sInner = studioArea.reduced (14, 32);
+
+    auto topRow = sInner.removeFromTop (28);
+    studioLangBox.setBounds (topRow.removeFromLeft (140));
+    topRow.removeFromLeft (8);
+    studioGenModeBox.setBounds (topRow.removeFromLeft (140));
+    topRow.removeFromLeft (8);
+    formantOooButton.setBounds (topRow.removeFromLeft (96));
+    topRow.removeFromLeft (6);
+    formantAaaButton.setBounds (topRow.removeFromLeft (96));
+    topRow.removeFromLeft (8);
+    studioStatusLabel.setBounds (topRow);
+    sInner.removeFromTop (8);
+
+    auto promptRow = sInner.removeFromTop (28);
+    studioPromptEditor.setBounds (promptRow);
+    sInner.removeFromTop (8);
+
+    auto bottomBtns = sInner.removeFromBottom (30);
+    generateMelodyButton.setBounds (bottomBtns.removeFromLeft (135));
+    bottomBtns.removeFromLeft (8);
+    importMidiButton.setBounds (bottomBtns.removeFromLeft (110));
+    bottomBtns.removeFromLeft (8);
+    saveStudioButton.setBounds (bottomBtns.removeFromLeft (115));
+    sInner.removeFromBottom (8);
+
+    studioLyricsEditor.setBounds (sInner);
+
+    const bool vis = showLyricsStudio;
+    studioLangBox.setVisible (vis);
+    studioGenModeBox.setVisible (vis);
+    studioPromptEditor.setVisible (vis);
+    studioLyricsEditor.setVisible (vis);
+    formantOooButton.setVisible (vis);
+    formantAaaButton.setVisible (vis);
+    generateMelodyButton.setVisible (vis);
+    importMidiButton.setVisible (vis);
+    saveStudioButton.setVisible (vis);
+    studioStatusLabel.setVisible (vis);
 }
