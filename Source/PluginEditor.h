@@ -4,6 +4,9 @@
 #include "PluginProcessor.h"
 #include "PercussionEngine.h"
 #include "AiMidiEngine.h"
+#include "LyricsMelodyStudio.h"
+#include "FormantGuideSynth.h"
+#include "MidiStudioIO.h"
 #include "MasterMonitor.h"
 #include <array>
 
@@ -19,7 +22,6 @@ public:
     void resized() override;
     void timerCallback() override;
 
-    // FileDragAndDropTarget for dropping one-shot samples onto pads
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;
 
@@ -37,6 +39,8 @@ private:
     void setupAiBarControls();
     void setupTrackPanelControls();
     void setupPercussionControls();
+    void setupLyricsStudioControls();
+    void handleGenerateMelodyClick();
     void applyZoomFactor (float newZoomPercent);
     void updateAiBarAnimationVisuals();
     void syncTrackUiFromProcessor();
@@ -48,6 +52,7 @@ private:
     void drawTrackPanelBackground (juce::Graphics& g, juce::Rectangle<int> area);
     void drawPianoRollArea (juce::Graphics& g, juce::Rectangle<int> area);
     void drawPercussionRackArea (juce::Graphics& g, juce::Rectangle<int> area);
+    void drawLyricsStudioOverlay (juce::Graphics& g, juce::Rectangle<int> area);
 
     PrakashOneAudioProcessor& audioProcessor;
 
@@ -56,11 +61,13 @@ private:
     juce::Slider zoomSlider;
     juce::Label zoomLabel;
 
-    // Transport controls (Play / Pause / Stop)
+    // Transport controls (Play / Pause / Stop + Lyrics Studio Tab toggle)
     juce::TextButton playButton { "Play" };
     juce::TextButton pauseButton { "Pause" };
     MasterMonitorController masterMonitorController;
     juce::TextButton stopButton { "Stop" };
+    juce::TextButton lyricsTabButton { "Lyrics Studio" };
+    bool showLyricsStudio = false;
 
     // Style mode, Speed, Rhythm, Swing
     juce::ComboBox styleComboBox;
@@ -105,6 +112,18 @@ private:
     juce::Label padGainLabel;
     juce::TextButton loadSampleButton { "Load Sample" };
     juce::ToggleButton onlineAiToggle { "Online AI" };
+
+    // Lyrics & Melody Studio UI controls
+    juce::ComboBox studioLangBox;
+    juce::ComboBox studioGenModeBox;
+    juce::TextEditor studioPromptEditor;
+    juce::TextEditor studioLyricsEditor;
+    juce::TextButton formantOooButton { "Guide: Ooo" };
+    juce::TextButton formantAaaButton { "Guide: Aaa" };
+    juce::TextButton generateMelodyButton { "Generate Melody" };
+    juce::TextButton importMidiButton { "Import MIDI" };
+    juce::TextButton saveStudioButton { "Save Studio" };
+    juce::Label studioStatusLabel;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 
