@@ -47,6 +47,7 @@ target_sources(PrakashOne
         Source/PluginEditor.h
         Source/PluginEditor.cpp
         Source/LyricsMelodyStudio.h
+        Source/FormantGuideSynth.h
 )
 
 target_compile_definitions(PrakashOne
