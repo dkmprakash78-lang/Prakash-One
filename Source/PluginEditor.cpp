@@ -1,17 +1,11 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "PercussionEngine.h"
-#include "AiMidiEngine.h"
-#include "LyricsMelodyStudio.h"
-#include "FormantGuideSynth.h"
-#include "MidiStudioIO.h"
 #include <cmath>
 #include <algorithm>
 
 PrakashOneAudioProcessorEditor::PrakashOneAudioProcessorEditor (PrakashOneAudioProcessor& p)
     : AudioProcessorEditor (&p),
-      audioProcessor (p),
-      masterMonitorController (p)
+      audioProcessor (p)
 {
     setSize (1180, 740);
     setResizable (true, true);
@@ -65,8 +59,6 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
         audioProcessor.pauseTransport();
     };
     addAndMakeVisible (pauseButton);
-
-    masterMonitorController.attachToParent (*this);
 
     stopButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff991b1b));
     stopButton.onClick = [this]()
@@ -137,43 +129,48 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
 
 void PrakashOneAudioProcessorEditor::setupAiBarControls()
 {
+    auto& engine = audioProcessor.getAiMidiEngine();
+
     aiProviderBox.addItemList (AiMidiEngine::getProviderNames(), 1);
-    aiProviderBox.setSelectedId (static_cast<int> (audioProcessor.getAiMidiEngine().getProvider()) + 1,
-                                   juce::dontSendNotification);
+    aiProviderBox.setSelectedId (static_cast<int> (engine.getProvider()) + 1, juce::dontSendNotification);
     aiProviderBox.onChange = [this]()
     {
         const int idx = aiProviderBox.getSelectedItemIndex();
         if (idx >= 0)
-            audioProcessor.getAiMidiEngine().setProvider (static_cast<AiMidiEngine::Provider> (idx));
+            audioProcessor.getAiMidiEngine().setProvider (static_cast<AiMidiEngine::AiProvider> (idx));
     };
     addAndMakeVisible (aiProviderBox);
 
     aiApiKeyEditor.setPasswordCharacter ('*');
     aiApiKeyEditor.setTextToShowWhenEmpty ("API Key / Ollama URL...", juce::Colours::grey);
+    aiApiKeyEditor.setText (engine.getApiKey(), juce::dontSendNotification);
     addAndMakeVisible (aiApiKeyEditor);
 
     aiPromptEditor.setMultiLine (false);
     aiPromptEditor.setReturnKeyStartsNewLine (false);
     aiPromptEditor.setTextToShowWhenEmpty ("Describe Sambalpuri / Raga / Groove / Melody prompt for AI MIDI...", juce::Colours::lightgrey);
+    aiPromptEditor.setText (engine.getPromptText(), juce::dontSendNotification);
     addAndMakeVisible (aiPromptEditor);
 
     runAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2563eb));
     runAiButton.onClick = [this]()
     {
-        auto& engine = audioProcessor.getAiMidiEngine();
+        auto& ai = audioProcessor.getAiMidiEngine();
         const int provIdx = std::max (0, aiProviderBox.getSelectedItemIndex());
-        engine.setProvider (static_cast<AiMidiEngine::Provider> (provIdx));
-        engine.setApiKeyOrEndpoint (aiApiKeyEditor.getText().trim());
+        ai.setProvider (static_cast<AiMidiEngine::AiProvider> (provIdx));
+        ai.setApiKey (aiApiKeyEditor.getText().trim());
 
         const juce::String promptText = aiPromptEditor.getText().trim();
-        engine.requestAiMidiGeneration (promptText.isEmpty() ? "Sambalpuri Dalkhai groove with flute lead" : promptText);
+        ai.setPromptText (promptText.isEmpty() ? "Sambalpuri Dalkhai groove with flute lead" : promptText);
+        ai.runAiGeneration();
+        repaint();
     };
     addAndMakeVisible (runAiButton);
 
     pushAiButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff0d9488));
     pushAiButton.onClick = [this]()
     {
-        audioProcessor.pushStagedAiNotesToActiveTracks();
+        audioProcessor.getAiMidiEngine().pushStagedAiToTracks();
         aiStatusLabel.setText ("AI Staged Notes Pushed (AI-OFF tracks protected)", juce::dontSendNotification);
         repaint();
     };
@@ -261,7 +258,7 @@ void PrakashOneAudioProcessorEditor::setupPercussionControls()
     setupPadSlider (padTuneSlider, padTuneLabel, "Sur Tune", -100.0, 100.0, 1.0, 0.0);
     setupPadSlider (padRhythmSlider, padRhythmLabel, "Taal Dens", 0.0, 1.0, 0.01, 0.70);
     setupPadSlider (padSwingSlider, padSwingLabel, "Taal Swing", 0.0, 0.75, 0.01, 0.15);
-    setupPadSlider (padGainSlider, padGainLabel, "Pad Gain", 0.0, 1.25, 0.01, 0.85);
+    setupPadSlider (padGainSlider, padGainLabel, "Pad Gain", 0.0, 1.0, 0.01, 0.85);
 
     padPitchSlider.onValueChange = [this]()
     {
@@ -280,7 +277,7 @@ void PrakashOneAudioProcessorEditor::setupPercussionControls()
 
     padSwingSlider.onValueChange = [this]()
     {
-        audioProcessor.getPercussionEngine().setPadSwing (selectedPadIndex, static_cast<float> (padSwingSlider.getValue()));
+        audioProcessor.getPercussionEngine().setPadSwingAmount (selectedPadIndex, static_cast<float> (padSwingSlider.getValue()));
     };
 
     padGainSlider.onValueChange = [this]()
@@ -302,7 +299,9 @@ void PrakashOneAudioProcessorEditor::setupPercussionControls()
             const juce::File chosen = fc.getResult();
             if (chosen.existsAsFile())
             {
+                audioProcessor.getPercussionEngine().loadSampleFromFile (selectedPadIndex, chosen);
                 audioProcessor.getPercussionEngine().triggerPadPreview (selectedPadIndex, 0.9f);
+                syncSelectedPadUiFromEngine();
                 repaint();
             }
         });
@@ -519,11 +518,12 @@ void PrakashOneAudioProcessorEditor::syncTrackUiFromProcessor()
 
 void PrakashOneAudioProcessorEditor::syncSelectedPadUiFromEngine()
 {
-    padPitchSlider.setValue (0.0, juce::dontSendNotification);
-    padTuneSlider.setValue (0.0, juce::dontSendNotification);
-    padRhythmSlider.setValue (0.70, juce::dontSendNotification);
-    padSwingSlider.setValue (0.15, juce::dontSendNotification);
-    padGainSlider.setValue (0.85, juce::dontSendNotification);
+    const auto slot = audioProcessor.getPercussionEngine().getPadSlotSnapshot (selectedPadIndex);
+    padPitchSlider.setValue (slot.pitchSemitones, juce::dontSendNotification);
+    padTuneSlider.setValue (slot.fineTuneCents, juce::dontSendNotification);
+    padRhythmSlider.setValue (slot.rhythmDensity, juce::dontSendNotification);
+    padSwingSlider.setValue (slot.swingAmount, juce::dontSendNotification);
+    padGainSlider.setValue (slot.gain, juce::dontSendNotification);
 }
 
 int PrakashOneAudioProcessorEditor::hitTestPercussionPad (int x, int y) const
@@ -547,30 +547,35 @@ int PrakashOneAudioProcessorEditor::hitTestPercussionPad (int x, int y) const
 void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
 {
     auto& aiEngine = audioProcessor.getAiMidiEngine();
-    aiEngine.tickAnimation (1.0f / 30.0f);
+    aiEngine.advanceAnimation (1.0f / 30.0f);
 
-    const auto state = aiEngine.getStatusState();
-    const float phase = aiEngine.getAnimationPhase();
-    const float pulse = 0.5f + 0.5f * std::sin (phase * juce::MathConstants<float>::twoPi);
+    const auto visState = aiEngine.getVisualBarState();
+    const float pulse = 0.5f + 0.5f * std::sin (visState.animationPhase * juce::MathConstants<float>::twoPi);
 
-    if (state == AiMidiEngine::StatusState::Working)
+    if (visState.status == AiMidiEngine::RequestStatus::Running)
     {
         currentAiBarColour = juce::Colour (0xff1d4ed8).interpolatedWith (juce::Colour (0xff0ea5e9), pulse);
         currentAiBorderColour = juce::Colour (0xff38bdf8);
-        aiStatusLabel.setText ("AI Generating MIDI...", juce::dontSendNotification);
     }
-    else if (state == AiMidiEngine::StatusState::StagedReady)
+    else if (visState.outcome == AiMidiEngine::GenerationOutcome::GeneratedByAi)
     {
-        currentAiBarColour = juce::Colour (0xff0f766e).interpolatedWith (juce::Colour (0xff10b981), pulse * 0.6f);
-        currentAiBorderColour = juce::Colour (0xff34d399);
-        aiStatusLabel.setText ("AI Staged Ready -> Push", juce::dontSendNotification);
+        currentAiBarColour = juce::Colour (0xff15803d).interpolatedWith (juce::Colour (0xff22c55e), pulse * 0.45f);
+        currentAiBorderColour = juce::Colour (0xff4ade80);
+    }
+    else if (visState.outcome == AiMidiEngine::GenerationOutcome::NotGeneratedByAi
+             || visState.status == AiMidiEngine::RequestStatus::Failed)
+    {
+        currentAiBarColour = juce::Colour (0xff991b1b).interpolatedWith (juce::Colour (0xffef4444), pulse * 0.45f);
+        currentAiBorderColour = juce::Colour (0xfff87171);
     }
     else
     {
         currentAiBarColour = juce::Colour (0xff1e293b);
         currentAiBorderColour = juce::Colour (0xff475569);
-        aiStatusLabel.setText ("AI Ready", juce::dontSendNotification);
     }
+
+    if (visState.statusMessage.isNotEmpty())
+        aiStatusLabel.setText (visState.statusMessage, juce::dontSendNotification);
 }
 
 void PrakashOneAudioProcessorEditor::timerCallback()
@@ -592,8 +597,6 @@ bool PrakashOneAudioProcessorEditor::isInterestedInFileDrag (const juce::StringA
 
 void PrakashOneAudioProcessorEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
-    juce::ignoreUnused (x, y);
-
     for (const auto& f : files)
     {
         const juce::File file (f);
@@ -631,6 +634,14 @@ void PrakashOneAudioProcessorEditor::filesDropped (const juce::StringArray& file
             repaint();
             return;
         }
+
+        const int hitPad = hitTestPercussionPad (x, y);
+        const int targetPad = (hitPad >= 0) ? hitPad : selectedPadIndex;
+        audioProcessor.getPercussionEngine().loadSampleFromFile (targetPad, file);
+        selectedPadIndex = targetPad;
+        syncSelectedPadUiFromEngine();
+        repaint();
+        return;
     }
 }
 
@@ -807,7 +818,8 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
     const int cellW = padGridBounds.getWidth() / cols;
     const int cellH = padGridBounds.getHeight() / rows;
 
-    const int beatStep = static_cast<int> (std::floor (audioProcessor.getCurrentBeatPosition() * 4.0)) % 16;
+    const int stepIdx = static_cast<int> (std::floor (audioProcessor.getCurrentBeatPosition() * 4.0))
+                        % PercussionEngine::numStepsPerPattern;
 
     for (int i = 0; i < PercussionEngine::numPads; ++i)
     {
@@ -818,12 +830,15 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
                                          std::max (8, cellW - 4),
                                          std::max (8, cellH - 4));
 
+        const auto slot = audioProcessor.getPercussionEngine().getPadSlotSnapshot (i);
         const bool isSelected = (i == selectedPadIndex);
-        const bool isPulseStep = ((i % 16) == beatStep);
+        const bool isStepActive = (stepIdx >= 0 && stepIdx < PercussionEngine::numStepsPerPattern)
+                                    && (slot.stepPattern[static_cast<size_t> (stepIdx)] > 0.001f);
 
-        juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb) : juce::Colour (0xff1e293b);
-        if (isPulseStep)
-            baseCol = baseCol.brighter (0.25f);
+        juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb)
+                                          : (slot.hasSampleLoaded ? juce::Colour (0xff1e3a8a) : juce::Colour (0xff1e293b));
+        if (isStepActive)
+            baseCol = baseCol.brighter (0.35f);
 
         g.setColour (baseCol);
         g.fillRoundedRectangle (cell.toFloat(), 4.0f);
@@ -833,7 +848,8 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
 
         g.setColour (juce::Colours::white);
         g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
-        g.drawText ("Pad " + juce::String (i + 1),
+        const juce::String padText = slot.label.isNotEmpty() ? slot.label.substring (0, 8) : ("Pad " + juce::String (i + 1));
+        g.drawText (juce::String (i + 1) + ":" + padText,
                     cell.reduced (2), juce::Justification::centred);
     }
 }
@@ -875,6 +891,15 @@ void PrakashOneAudioProcessorEditor::resized()
     topInner.removeFromLeft (4);
     stopButton.setBounds (topInner.removeFromLeft (50));
     topInner.removeFromLeft (6);
+
+    auto masterArea = topInner.removeFromLeft (juce::jmin (190, std::max (126, topInner.getWidth() / 4)));
+    masterMonitorController.attachButtonsToParent (
+        *this,
+        masterArea,
+        [this]() { audioProcessor.playTransport(); },
+        [this]() { audioProcessor.playTransport(); });
+    topInner.removeFromLeft (6);
+
     lyricsTabButton.setBounds (topInner.removeFromLeft (96));
     topInner.removeFromLeft (6);
 
