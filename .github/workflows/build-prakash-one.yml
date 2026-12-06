@@ -38,16 +38,16 @@ jobs:
           $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
           cmd /c "`"$vcvars`" && cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release"
 
-      - name: Build Prakash One (Release)
+      - name: Build Prakash One VST3 and Standalone (Release)
         shell: pwsh
         run: |
           $vsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-          cmd /c "`"$vcvars`" && cmake --build build --config Release --target PrakashOne_VST3 --parallel"
+          cmd /c "`"$vcvars`" && cmake --build build --config Release --target PrakashOne_VST3 PrakashOne_Standalone --parallel"
 
-      - name: Locate built VST3 artifact
-        id: locate_vst3
+      - name: Locate built VST3 and Standalone artifacts
+        id: locate_artifacts
         shell: pwsh
         run: |
           $vst3Dir = Get-ChildItem -Path "build" -Directory -Filter "*.vst3" -Recurse | Select-Object -First 1
@@ -55,12 +55,30 @@ jobs:
             Get-ChildItem -Path "build" -Recurse | Select-Object FullName
             throw "Prakash One .vst3 bundle was not found after build."
           }
+
+          $exeFile = Get-ChildItem -Path "build" -File -Filter "*.exe" -Recurse |
+            Where-Object { $_.FullName -like "*Standalone*" -and $_.FullName -notlike "*CMake*" } |
+            Select-Object -First 1
+          if (-not $exeFile) {
+            Get-ChildItem -Path "build" -File -Filter "*.exe" -Recurse | Select-Object FullName
+            throw "Prakash One Standalone .exe was not found after build."
+          }
+
           Write-Host "Found VST3 bundle: $($vst3Dir.FullName)"
+          Write-Host "Found Standalone EXE: $($exeFile.FullName)"
           "vst3_path=$($vst3Dir.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "exe_path=$($exeFile.FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Upload Prakash One VST3 Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Prakash-One-VST3-Windows-x64
-          path: ${{ steps.locate_vst3.outputs.vst3_path }}
+          path: ${{ steps.locate_artifacts.outputs.vst3_path }}
+          if-no-files-found: error
+
+      - name: Upload Prakash One Standalone EXE Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Prakash-One-Standalone-EXE-Windows-x64
+          path: ${{ steps.locate_artifacts.outputs.exe_path }}
           if-no-files-found: error
