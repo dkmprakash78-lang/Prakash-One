@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "PercussionEngine.h"
 #include "AiMidiEngine.h"
+#include "LyricsMelodyStudio.h"
+#include "FormantGuideSynth.h"
 #include "PluginEditor.h"
 #include <cmath>
 #include <algorithm>
@@ -670,6 +672,66 @@ void PrakashOneAudioProcessor::discardStagedAiNotes()
 {
     std::lock_guard<std::mutex> lock (dataMutex);
     stagedAiNotes.clear();
+}
+
+void PrakashOneAudioProcessor::replaceNotesForTrack (int trackIndex, const std::vector<MidiNoteEvent>& newTrackNotes)
+{
+    if (trackIndex < 0 || trackIndex >= numTracks)
+        return;
+
+    std::lock_guard<std::mutex> lock (dataMutex);
+
+    activeNotes.erase (
+        std::remove_if (activeNotes.begin(), activeNotes.end(),
+                        [trackIndex] (const MidiNoteEvent& n) { return n.trackIndex == trackIndex; }),
+        activeNotes.end());
+
+    const double maxBeats = static_cast<double> (std::max (1, patternLengthBeats));
+    const int fallbackCh = std::max (1, tracks[static_cast<size_t> (trackIndex)].midiChannel);
+
+    for (auto note : newTrackNotes)
+    {
+        note.trackIndex = trackIndex;
+        if (note.midiChannel < 1 || note.midiChannel > 16)
+            note.midiChannel = fallbackCh;
+        note.noteNumber = juce::jlimit (0, 127, note.noteNumber);
+        note.velocity = juce::jlimit (0.01f, 1.0f, note.velocity);
+        note.startBeat = std::max (0.0, note.startBeat);
+        note.lengthBeats = std::max (0.05, note.lengthBeats);
+
+        if (note.startBeat < maxBeats)
+        {
+            note.lengthBeats = std::min (note.lengthBeats, maxBeats - note.startBeat);
+            activeNotes.push_back (note);
+        }
+    }
+}
+
+void PrakashOneAudioProcessor::applyImportedMidiNotes (const std::vector<MidiNoteEvent>& importedNotes)
+{
+    std::lock_guard<std::mutex> lock (dataMutex);
+
+    const double maxBeats = static_cast<double> (std::max (1, patternLengthBeats));
+
+    for (auto note : importedNotes)
+    {
+        const int trackIdx = juce::jlimit (0, numTracks - 1, note.trackIndex);
+        note.trackIndex = trackIdx;
+
+        if (note.midiChannel < 1 || note.midiChannel > 16)
+            note.midiChannel = std::max (1, tracks[static_cast<size_t> (trackIdx)].midiChannel);
+
+        note.noteNumber = juce::jlimit (0, 127, note.noteNumber);
+        note.velocity = juce::jlimit (0.01f, 1.0f, note.velocity);
+        note.startBeat = std::max (0.0, note.startBeat);
+        note.lengthBeats = std::max (0.05, note.lengthBeats);
+
+        if (note.startBeat < maxBeats)
+        {
+            note.lengthBeats = std::min (note.lengthBeats, maxBeats - note.startBeat);
+            activeNotes.push_back (note);
+        }
+    }
 }
 
 void PrakashOneAudioProcessor::applyAiArrangementToPercussionIfEnabled()
