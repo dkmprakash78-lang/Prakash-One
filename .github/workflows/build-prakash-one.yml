@@ -50,8 +50,9 @@ jobs:
         id: locate_vst3
         shell: pwsh
         run: |
-          $vst3Dir = Get-ChildItem -Path "build/PrakashOne_artefacts/VST3" -Directory -Filter "*.vst3" -Recurse | Select-Object -First 1
+          $vst3Dir = Get-ChildItem -Path "build" -Directory -Filter "*.vst3" -Recurse | Select-Object -First 1
           if (-not $vst3Dir) {
+            Get-ChildItem -Path "build" -Recurse | Select-Object FullName
             throw "Prakash One .vst3 bundle was not found after build."
           }
           Write-Host "Found VST3 bundle: $($vst3Dir.FullName)"
