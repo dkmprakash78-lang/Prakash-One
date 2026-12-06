@@ -14,6 +14,7 @@ class PrakashOneAudioProcessor : public juce::AudioProcessor,
 public:
     static constexpr int numTracks = 9;
     static constexpr int numBarsDefault = 4;
+    static constexpr int numChannelRackSteps = 16;
 
     enum class StyleMode
     {
@@ -101,9 +102,15 @@ public:
     TransportState getTransportState() const noexcept { return transportState.load(); }
     double getCurrentBeatPosition() const noexcept { return currentBeatPosition.load(); }
     void setCurrentBeatPosition (double newBeat);
-void masterPlayAll();
+    void masterPlayAll();
     void setMasterListenActive (bool active) noexcept;
     bool isMasterListenActive() const noexcept;
+
+    // Channel Rack Synth Mode controls
+    void setChannelRackModeEnabled (bool enabled);
+    bool isChannelRackModeEnabled() const noexcept { return channelRackModeEnabled.load(); }
+    void setChannelRackStep (int trackIndex, int stepIndex, float velocity);
+    float getChannelRackStep (int trackIndex, int stepIndex) const;
 
     // Style, Speed, Rhythm, Swing
     StyleMode getCurrentStyleMode() const;
@@ -161,10 +168,12 @@ private:
     std::atomic<TransportState> transportState { TransportState::Stopped };
     std::atomic<double> currentBeatPosition { 0.0 };
     std::atomic<bool> masterListenActive { true };
+    std::atomic<bool> channelRackModeEnabled { false };
     double samplePositionInBeat = 0.0;
 
     mutable std::mutex dataMutex;
     std::array<TrackConfig, numTracks> tracks;
+    std::array<std::array<float, numChannelRackSteps>, numTracks> channelRackSteps {};
     std::vector<MidiNoteEvent> activeNotes;
     std::vector<MidiNoteEvent> stagedAiNotes;
 
