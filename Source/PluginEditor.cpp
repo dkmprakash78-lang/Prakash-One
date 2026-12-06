@@ -302,7 +302,6 @@ void PrakashOneAudioProcessorEditor::setupPercussionControls()
             const juce::File chosen = fc.getResult();
             if (chosen.existsAsFile())
             {
-                audioProcessor.getPercussionEngine().loadSampleForPad (selectedPadIndex, chosen);
                 audioProcessor.getPercussionEngine().triggerPadPreview (selectedPadIndex, 0.9f);
                 repaint();
             }
@@ -558,30 +557,25 @@ void PrakashOneAudioProcessorEditor::updateAiBarAnimationVisuals()
     {
         currentAiBarColour = juce::Colour (0xff1d4ed8).interpolatedWith (juce::Colour (0xff0ea5e9), pulse);
         currentAiBorderColour = juce::Colour (0xff38bdf8);
+        aiStatusLabel.setText ("AI Generating MIDI...", juce::dontSendNotification);
     }
     else if (state == AiMidiEngine::StatusState::StagedReady)
     {
         currentAiBarColour = juce::Colour (0xff0f766e).interpolatedWith (juce::Colour (0xff10b981), pulse * 0.6f);
         currentAiBorderColour = juce::Colour (0xff34d399);
-    }
-    else if (state == AiMidiEngine::StatusState::Error)
-    {
-        currentAiBarColour = juce::Colour (0xff991b1b).interpolatedWith (juce::Colour (0xffef4444), pulse * 0.5f);
-        currentAiBorderColour = juce::Colour (0xfff87171);
+        aiStatusLabel.setText ("AI Staged Ready -> Push", juce::dontSendNotification);
     }
     else
     {
         currentAiBarColour = juce::Colour (0xff1e293b);
         currentAiBorderColour = juce::Colour (0xff475569);
+        aiStatusLabel.setText ("AI Ready", juce::dontSendNotification);
     }
-
-    aiStatusLabel.setText (aiEngine.getStatusMessage(), juce::dontSendNotification);
 }
 
 void PrakashOneAudioProcessorEditor::timerCallback()
 {
     updateAiBarAnimationVisuals();
-    masterMonitorController.syncFromProcessor();
     repaint();
 }
 
@@ -598,6 +592,8 @@ bool PrakashOneAudioProcessorEditor::isInterestedInFileDrag (const juce::StringA
 
 void PrakashOneAudioProcessorEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
+    juce::ignoreUnused (x, y);
+
     for (const auto& f : files)
     {
         const juce::File file (f);
@@ -635,14 +631,6 @@ void PrakashOneAudioProcessorEditor::filesDropped (const juce::StringArray& file
             repaint();
             return;
         }
-
-        const int hitPad = hitTestPercussionPad (x, y);
-        const int targetPad = (hitPad >= 0) ? hitPad : selectedPadIndex;
-        audioProcessor.getPercussionEngine().loadSampleForPad (targetPad, file);
-        selectedPadIndex = targetPad;
-        syncSelectedPadUiFromEngine();
-        repaint();
-        return;
     }
 }
 
@@ -819,7 +807,7 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
     const int cellW = padGridBounds.getWidth() / cols;
     const int cellH = padGridBounds.getHeight() / rows;
 
-    const int activeStep = audioProcessor.getPercussionEngine().getCurrentStep();
+    const int beatStep = static_cast<int> (std::floor (audioProcessor.getCurrentBeatPosition() * 4.0)) % 16;
 
     for (int i = 0; i < PercussionEngine::numPads; ++i)
     {
@@ -831,7 +819,7 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
                                          std::max (8, cellH - 4));
 
         const bool isSelected = (i == selectedPadIndex);
-        const bool isPulseStep = ((i % 16) == (activeStep % 16));
+        const bool isPulseStep = ((i % 16) == beatStep);
 
         juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb) : juce::Colour (0xff1e293b);
         if (isPulseStep)
