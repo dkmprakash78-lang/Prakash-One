@@ -49,7 +49,7 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
 
     zoomLabel.setText ("Zoom", juce::dontSendNotification);
     zoomLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-    zoomLabel.setFont (juce::Font (12.0f, juce::Font::bold));
+    zoomLabel.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
     addAndMakeVisible (zoomLabel);
 
     playButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff15803d));
@@ -111,7 +111,7 @@ void PrakashOneAudioProcessorEditor::setupTopControls()
 
         label.setText (text, juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, juce::Colour (0xffe2e8f0));
-        label.setFont (juce::Font (11.5f, juce::Font::bold));
+        label.setFont (juce::Font (juce::FontOptions (11.5f).withStyle ("Bold")));
         addAndMakeVisible (label);
     };
 
@@ -181,7 +181,7 @@ void PrakashOneAudioProcessorEditor::setupAiBarControls()
 
     aiStatusLabel.setText ("AI Ready", juce::dontSendNotification);
     aiStatusLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-    aiStatusLabel.setFont (juce::Font (12.0f, juce::Font::bold));
+    aiStatusLabel.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
     addAndMakeVisible (aiStatusLabel);
 }
 
@@ -253,7 +253,7 @@ void PrakashOneAudioProcessorEditor::setupPercussionControls()
 
         label.setText (name, juce::dontSendNotification);
         label.setColour (juce::Label::textColourId, juce::Colour (0xfff8fafc));
-        label.setFont (juce::Font (11.5f, juce::Font::bold));
+        label.setFont (juce::Font (juce::FontOptions (11.5f).withStyle ("Bold")));
         addAndMakeVisible (label);
     };
 
@@ -468,7 +468,7 @@ void PrakashOneAudioProcessorEditor::setupLyricsStudioControls()
 
     studioStatusLabel.setText ("Studio Ready", juce::dontSendNotification);
     studioStatusLabel.setColour (juce::Label::textColourId, juce::Colours::white);
-    studioStatusLabel.setFont (juce::Font (12.0f, juce::Font::bold));
+    studioStatusLabel.setFont (juce::Font (juce::FontOptions (12.0f).withStyle ("Bold")));
     addAndMakeVisible (studioStatusLabel);
 
     const bool vis = showLyricsStudio;
@@ -520,12 +520,11 @@ void PrakashOneAudioProcessorEditor::syncTrackUiFromProcessor()
 
 void PrakashOneAudioProcessorEditor::syncSelectedPadUiFromEngine()
 {
-    const auto padCfg = audioProcessor.getPercussionEngine().getPadConfig (selectedPadIndex);
-    padPitchSlider.setValue (padCfg.pitchSemitones, juce::dontSendNotification);
-    padTuneSlider.setValue (padCfg.fineTuneCents, juce::dontSendNotification);
-    padRhythmSlider.setValue (padCfg.rhythmDensity, juce::dontSendNotification);
-    padSwingSlider.setValue (padCfg.swingAmount, juce::dontSendNotification);
-    padGainSlider.setValue (padCfg.gain, juce::dontSendNotification);
+    padPitchSlider.setValue (0.0, juce::dontSendNotification);
+    padTuneSlider.setValue (0.0, juce::dontSendNotification);
+    padRhythmSlider.setValue (0.70, juce::dontSendNotification);
+    padSwingSlider.setValue (0.15, juce::dontSendNotification);
+    padGainSlider.setValue (0.85, juce::dontSendNotification);
 }
 
 int PrakashOneAudioProcessorEditor::hitTestPercussionPad (int x, int y) const
@@ -687,7 +686,7 @@ void PrakashOneAudioProcessorEditor::drawTopHeader (juce::Graphics& g, juce::Rec
     g.drawHorizontalLine (area.getBottom() - 1, static_cast<float> (area.getX()), static_cast<float> (area.getRight()));
 
     g.setColour (juce::Colours::white);
-    g.setFont (juce::Font (15.0f, juce::Font::bold));
+    g.setFont (juce::Font (juce::FontOptions (15.0f).withStyle ("Bold")));
     g.drawText ("Prakash One", area.getX() + 10, area.getY(), 115, area.getHeight(), juce::Justification::centredLeft);
 }
 
@@ -723,7 +722,7 @@ void PrakashOneAudioProcessorEditor::drawTrackPanelBackground (juce::Graphics& g
 
         const auto cfg = audioProcessor.getTrackConfig (t);
         g.setColour (juce::Colours::white);
-        g.setFont (juce::Font (11.5f, juce::Font::bold));
+        g.setFont (juce::Font (juce::FontOptions (11.5f).withStyle ("Bold")));
         g.drawText (juce::String (t + 1) + ". " + cfg.name,
                     rowRect.getX() + 18, rowRect.getY() + 2, 92, 16, juce::Justification::centredLeft);
 
@@ -820,8 +819,7 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
     const int cellW = padGridBounds.getWidth() / cols;
     const int cellH = padGridBounds.getHeight() / rows;
 
-    auto& perc = audioProcessor.getPercussionEngine();
-    const int activeStep = perc.getCurrentStep();
+    const int activeStep = audioProcessor.getPercussionEngine().getCurrentStep();
 
     for (int i = 0; i < PercussionEngine::numPads; ++i)
     {
@@ -833,13 +831,11 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
                                          std::max (8, cellH - 4));
 
         const bool isSelected = (i == selectedPadIndex);
-        const bool isStepActive = perc.isPadStepActive (i, activeStep);
-        const auto padCfg = perc.getPadConfig (i);
+        const bool isPulseStep = ((i % 16) == (activeStep % 16));
 
-        juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb)
-                                          : (padCfg.hasSampleLoaded ? juce::Colour (0xff1e3a8a) : juce::Colour (0xff1e293b));
-        if (isStepActive)
-            baseCol = baseCol.brighter (0.35f);
+        juce::Colour baseCol = isSelected ? juce::Colour (0xff2563eb) : juce::Colour (0xff1e293b);
+        if (isPulseStep)
+            baseCol = baseCol.brighter (0.25f);
 
         g.setColour (baseCol);
         g.fillRoundedRectangle (cell.toFloat(), 4.0f);
@@ -848,8 +844,8 @@ void PrakashOneAudioProcessorEditor::drawPercussionRackArea (juce::Graphics& g, 
         g.drawRoundedRectangle (cell.toFloat(), 4.0f, isSelected ? 2.0f : 1.0f);
 
         g.setColour (juce::Colours::white);
-        g.setFont (juce::Font (10.0f, juce::Font::bold));
-        g.drawText (juce::String (i + 1) + ":" + padCfg.name.substring (0, 6),
+        g.setFont (juce::Font (juce::FontOptions (10.0f).withStyle ("Bold")));
+        g.drawText ("Pad " + juce::String (i + 1),
                     cell.reduced (2), juce::Justification::centred);
     }
 }
@@ -863,7 +859,7 @@ void PrakashOneAudioProcessorEditor::drawLyricsStudioOverlay (juce::Graphics& g,
     g.drawRoundedRectangle (area.toFloat(), 10.0f, 2.0f);
 
     g.setColour (juce::Colours::white);
-    g.setFont (juce::Font (15.0f, juce::Font::bold));
+    g.setFont (juce::Font (juce::FontOptions (15.0f).withStyle ("Bold")));
     g.drawText ("Lyrics & Melody Studio (Odia / Hindi / English + Ooo/Aaa Formant Guide + MIDI/Save)",
                 area.getX() + 14, area.getY() + 6, area.getWidth() - 28, 22, juce::Justification::centredLeft);
 }
