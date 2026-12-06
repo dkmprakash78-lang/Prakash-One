@@ -30,7 +30,7 @@ juce_add_plugin(PrakashOne
     VST3_AUTO_MANIFEST FALSE
     PLUGIN_MANUFACTURER_CODE Prk1
     PLUGIN_CODE PrO4
-    FORMATS VST3
+    FORMATS VST3 Standalone
     PRODUCT_NAME "Prakash One"
 )
 
