@@ -46,6 +46,7 @@ target_sources(PrakashOne
         Source/AiMidiEngine.cpp
         Source/PluginEditor.h
         Source/PluginEditor.cpp
+        Source/LyricsMelodyStudio.h
 )
 
 target_compile_definitions(PrakashOne
